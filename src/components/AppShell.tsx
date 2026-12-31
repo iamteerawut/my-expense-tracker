@@ -22,7 +22,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="flex items-baseline justify-between gap-4">
           <h1 className="text-[1.35rem] font-medium tracking-tight">รายรับรายจ่าย</h1>
           <Link href="/setup" className="text-sm text-[var(--muted)]">
-            {current?.label ?? "Teerawut"}
+            {current?.label ?? "เพิ่มชีต"}
           </Link>
         </div>
         {status?.sheetError ? (

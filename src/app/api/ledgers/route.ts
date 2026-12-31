@@ -1,13 +1,13 @@
 import { json, requirePerson } from "@/lib/auth";
 import { addCatalogLedger } from "@/lib/ledger-catalog";
-import { isSheetConfigured, sheetErrorResponse } from "@/lib/sheets";
+import { serviceAccountEmail, sheetErrorResponse } from "@/lib/sheets";
 
 export async function POST(request: Request) {
   const identity = await requirePerson(request);
   if (identity instanceof Response) return identity;
 
-  if (!isSheetConfigured()) {
-    return json({ error: "เชื่อมชีตแรกก่อน แล้วค่อยเพิ่มชีตอื่น" }, 409);
+  if (!serviceAccountEmail()) {
+    return json({ error: "ใส่ GOOGLE_SERVICE_ACCOUNT_JSON ก่อน แล้วค่อยเพิ่มชีต" }, 409);
   }
 
   let body: unknown;

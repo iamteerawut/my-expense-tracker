@@ -13,7 +13,6 @@ export function clearLedgerCache() {
 
 export async function catalogLedgers(): Promise<Ledger[]> {
   const base = configuredLedgers();
-  if (base.length === 0) return [];
   if (cache && Date.now() - cache.at < 15_000) return cache.ledgers;
 
   const stored = await readStoredLedgers();

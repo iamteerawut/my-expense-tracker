@@ -198,7 +198,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
 
   const addSheet = useCallback(
     async (label: string, sheet: string) => {
-      if (status?.mode === "sheet") {
+      if (status?.serviceAccountEmail) {
         const response = await fetch("/api/ledgers", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -213,7 +213,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
       setLocalLedgers(readLocalLedgers());
       await applyStatus(created.key);
     },
-    [applyStatus, status?.mode],
+    [applyStatus, status?.serviceAccountEmail],
   );
 
   const importLocal = useCallback(async () => {
@@ -235,7 +235,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
       { key: "me", label: "Teerawut" },
       { key: "mom", label: "คุณแม่" },
     ];
-    if (status?.mode === "sheet") return base;
+    if (status?.serviceAccountEmail || status?.mode === "sheet") return base;
     const merged = [...base];
     for (const item of localLedgers) {
       if (!merged.some((ledgerItem) => ledgerItem.key === item.key)) merged.push(item);

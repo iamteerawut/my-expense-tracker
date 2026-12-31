@@ -5,7 +5,7 @@ import { useLedger } from "@/components/LedgerProvider";
 
 export default function SetupPage() {
   const { status, mode, ledgers, ledger, setLedger, addSheet } = useLedger();
-  const [label, setLabel] = useState("คุณแม่");
+  const [label, setLabel] = useState("");
   const [sheet, setSheet] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -38,6 +38,9 @@ export default function SetupPage() {
     <div className="space-y-8">
       <section>
         <h2 className="text-lg font-medium">ชีตที่ใช้</h2>
+        {ledgers.length === 0 ? (
+          <p className="mt-3 text-sm text-[var(--muted)]">ยังไม่มีชีต เพิ่มไฟล์แรกจากด้านล่าง</p>
+        ) : null}
         <ul className="mt-4">
           {ledgers.map((item) => {
             const active = item.key === ledger;
@@ -59,7 +62,7 @@ export default function SetupPage() {
       </section>
 
       <section>
-        <h2 className="text-lg font-medium">เพิ่มชีตของคุณแม่</h2>
+        <h2 className="text-lg font-medium">เพิ่มชีต</h2>
         <ol className="mt-3 space-y-2 text-sm leading-6 text-[var(--muted)]">
           <li>1. สร้าง Google Sheet ใหม่</li>
           <li>2. แชร์ชีตนั้นให้บัญชีบริการ เป็นผู้แก้ไข</li>
@@ -88,7 +91,7 @@ export default function SetupPage() {
               className="h-11 w-full border-b border-[var(--line)] bg-transparent outline-none"
             />
           </label>
-          {mode === "sheet" ? (
+          {email ? (
             <label className="block">
               <span className="mb-2 block text-xs text-[var(--muted)]">ลิงก์ Google Sheet</span>
               <input
@@ -112,10 +115,10 @@ export default function SetupPage() {
       </section>
 
       <section className="border-t border-[var(--line)] pt-4 text-sm leading-7 text-[var(--muted)]">
-        <p>สถานะ: {mode === "sheet" ? "เชื่อม Google Sheet แล้ว" : "ยังใช้ข้อมูลตัวอย่าง"}</p>
+        <p>สถานะ: {mode === "sheet" ? "บันทึกลงชีตแล้ว" : "ยังใช้ข้อมูลในเครื่อง"}</p>
         {status?.missing?.length ? <p className="mt-2">ยังขาดค่า: {status.missing.join(", ")}</p> : null}
         {status?.sheetError ? <p className="mt-2 text-[var(--expense)]">{status.sheetError}</p> : null}
-        <p className="mt-3">เชื่อมครั้งแรกใช้บัญชีบริการชุดเดียว ชีตถัดไปเพิ่มจากหน้านี้ได้</p>
+        <p className="mt-3">บนเซิร์ฟเวอร์ใส่แค่ GOOGLE_SERVICE_ACCOUNT_JSON แล้วเพิ่มชีตจากหน้านี้</p>
       </section>
     </div>
   );

@@ -1,7 +1,6 @@
 import { JWT } from "google-auth-library";
 import { bangkokNowIso } from "./bangkok";
 import { catalogLedgers, resolveCatalogLedger } from "./ledger-catalog";
-import { configuredLedgers } from "./ledgers";
 import type { Entry, EntryInput } from "./types";
 import { SHEET_HEADERS } from "./types";
 import {
@@ -12,11 +11,14 @@ import {
 } from "./validate";
 
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
+const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly";
 const REGISTRY_TITLE = "app-ledgers";
+const REGISTRY_FILE = "income-tracker-sheet-registry";
 
 let authClient: JWT | null = null;
 let authEmail = "";
 const titleCache = new Map<string, { title: string; sheetId: number; at: number }>();
+let registryIdCache: string | null = null;
 
 type SheetConfig = {
   sheetId: string;
@@ -41,9 +43,6 @@ export function missingSheetSecrets(): string[] {
   const missing: string[] = [];
   if (!process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim()) {
     missing.push("GOOGLE_SERVICE_ACCOUNT_JSON");
-  }
-  if (configuredLedgers().length === 0) {
-    missing.push("GOOGLE_SHEETS หรือ GOOGLE_SHEET_ID");
   }
   return missing;
 }
@@ -98,13 +97,6 @@ async function readConfig(ledgerKey?: string | null): Promise<SheetConfig> {
   return { sheetId: ledger.sheetId, clientEmail, privateKey };
 }
 
-function primaryConfig(): SheetConfig {
-  const { clientEmail, privateKey } = readCredentials();
-  const primary = configuredLedgers()[0];
-  if (!primary) throw new SheetError("รหัส Google Sheet ไม่ถูกต้อง", 500);
-  return { sheetId: primary.sheetId, clientEmail, privateKey };
-}
-
 function configForSheet(sheetId: string): SheetConfig {
   const { clientEmail, privateKey } = readCredentials();
   return { sheetId, clientEmail, privateKey };
@@ -115,7 +107,7 @@ async function accessToken(config: SheetConfig): Promise<string> {
     authClient = new JWT({
       email: config.clientEmail,
       key: config.privateKey,
-      scopes: [SHEETS_SCOPE],
+      scopes: [SHEETS_SCOPE, DRIVE_SCOPE],
     });
     authEmail = config.clientEmail;
   }
@@ -126,13 +118,14 @@ async function accessToken(config: SheetConfig): Promise<string> {
   return token.token;
 }
 
-async function sheetsFetch(
+async function googleFetch(
   config: SheetConfig,
-  path: string,
+  url: string,
   init: RequestInit = {},
+  deniedMessage = "เปิดชีตไม่ได้ ตรวจว่ารหัสชีตถูกต้อง และแชร์ชีตให้บัญชีบริการเป็นผู้แก้ไขแล้ว",
 ): Promise<unknown> {
   const token = await accessToken(config);
-  const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${config.sheetId}${path}`, {
+  const response = await fetch(url, {
     ...init,
     headers: {
       authorization: `Bearer ${token}`,
@@ -144,10 +137,7 @@ async function sheetsFetch(
 
   if (!response.ok) {
     if (response.status === 403 || response.status === 404) {
-      throw new SheetError(
-        "เปิดชีตไม่ได้ ตรวจว่ารหัสชีตถูกต้อง และแชร์ชีตให้บัญชีบริการเป็นผู้แก้ไขแล้ว",
-        502,
-      );
+      throw new SheetError(deniedMessage, 502);
     }
     throw new SheetError("เชื่อม Google Sheet ไม่สำเร็จ ลองใหม่อีกครั้ง", 502);
   }
@@ -156,6 +146,18 @@ async function sheetsFetch(
   const text = await response.text();
   if (!text) return null;
   return JSON.parse(text) as unknown;
+}
+
+async function sheetsFetch(
+  config: SheetConfig,
+  path: string,
+  init: RequestInit = {},
+): Promise<unknown> {
+  return googleFetch(
+    config,
+    `https://sheets.googleapis.com/v4/spreadsheets/${config.sheetId}${path}`,
+    init,
+  );
 }
 
 function quoteSheetTitle(title: string): string {
@@ -432,9 +434,61 @@ export function sheetErrorResponse(error: unknown) {
   return { message: "เชื่อม Google Sheet ไม่สำเร็จ", status: 502 };
 }
 
+async function findRegistryId(config: SheetConfig): Promise<string | null> {
+  if (registryIdCache) return registryIdCache;
+  const query = encodeURIComponent(
+    `name = '${REGISTRY_FILE}' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`,
+  );
+  const data = (await googleFetch(
+    config,
+    `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,createdTime)&pageSize=10`,
+    {},
+    "เปิด Google Drive API ในโปรเจกต์เดียวกับ Google Sheets API แล้วลองใหม่",
+  )) as { files?: { id?: string; createdTime?: string }[] };
+  const files = [...(data.files ?? [])].sort((a, b) =>
+    String(a.createdTime ?? "").localeCompare(String(b.createdTime ?? "")),
+  );
+  const id = files[0]?.id ?? null;
+  if (id) registryIdCache = id;
+  return id;
+}
+
+async function registryConfig(create: boolean): Promise<SheetConfig | null> {
+  const credentials = readCredentials();
+  const probe = { sheetId: "registry", ...credentials };
+  const existing = await findRegistryId(probe);
+  if (existing) return { sheetId: existing, ...credentials };
+  if (!create) return null;
+
+  const created = (await googleFetch(
+    probe,
+    "https://sheets.googleapis.com/v4/spreadsheets",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        properties: { title: REGISTRY_FILE },
+        sheets: [{ properties: { title: REGISTRY_TITLE } }],
+      }),
+    },
+    "สร้างที่เก็บรายชื่อชีตไม่ได้ ตรวจว่าเปิด Google Sheets API แล้ว",
+  )) as { spreadsheetId?: string };
+  if (!created.spreadsheetId) {
+    throw new SheetError("สร้างที่เก็บรายชื่อชีตไม่ได้", 502);
+  }
+  registryIdCache = created.spreadsheetId;
+  const config = { sheetId: created.spreadsheetId, ...credentials };
+  const headerRange = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A1:C1`);
+  await sheetsFetch(config, `/values/${headerRange}?valueInputOption=RAW`, {
+    method: "PUT",
+    body: JSON.stringify({ values: [["key", "label", "sheetId"]] }),
+  });
+  return config;
+}
+
 export async function readStoredLedgers(): Promise<{ key: string; label: string; sheetId: string }[]> {
   if (!isSheetConfigured()) return [];
-  const config = primaryConfig();
+  const config = await registryConfig(false);
+  if (!config) return [];
   const sheets = await spreadsheetSheets(config);
   if (!sheets.some((sheet) => sheet.title === REGISTRY_TITLE)) return [];
   const range = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A:C`);
@@ -461,7 +515,8 @@ export async function appendStoredLedger(ledger: {
   label: string;
   sheetId: string;
 }): Promise<void> {
-  const config = primaryConfig();
+  const config = await registryConfig(true);
+  if (!config) throw new SheetError("สร้างที่เก็บรายชื่อชีตไม่ได้", 502);
   const sheets = await spreadsheetSheets(config);
   if (!sheets.some((sheet) => sheet.title === REGISTRY_TITLE)) {
     await sheetsFetch(config, ":batchUpdate", {

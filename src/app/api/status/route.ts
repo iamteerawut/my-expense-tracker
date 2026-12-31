@@ -13,18 +13,27 @@ export async function GET(request: Request) {
   if (identity instanceof Response) return identity;
 
   const configured = isSheetConfigured();
-  const ledgers = configured
-    ? (await catalogLedgers()).map(({ key, label }) => ({ key, label }))
-    : publicLedgers();
+  let ledgers = publicLedgers();
+  let sheetError: string | null = null;
+  if (configured) {
+    try {
+      ledgers = (await catalogLedgers()).map(({ key, label }) => ({ key, label }));
+    } catch (error) {
+      sheetError = error instanceof Error ? error.message : "เชื่อม Google Sheet ไม่สำเร็จ";
+      ledgers = [];
+    }
+  }
   const requested = ledgerKeyFromRequest(request);
   const selected = configured
-    ? ((await resolveCatalogLedger(requested))?.key ?? ledgers[0]?.key ?? "me")
+    ? ((await resolveCatalogLedger(requested).catch(() => null))?.key ?? ledgers[0]?.key ?? "me")
     : (ledgers.find((ledger) => ledger.key === requested)?.key ?? ledgers[0]?.key ?? "me");
 
-  const sheetError = configured ? await probeSheet(selected) : null;
+  if (configured && !sheetError && ledgers.length > 0) {
+    sheetError = await probeSheet(selected);
+  }
 
   return json({
-    mode: configured && !sheetError ? "sheet" : "local",
+    mode: configured && ledgers.length > 0 && !sheetError ? "sheet" : "local",
     configured,
     missing: missingSheetSecrets(),
     sheetError,
