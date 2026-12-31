@@ -18,20 +18,15 @@ export type EntryInput = {
   amount: number;
 };
 
-export type StorageMode = "sheet" | "local";
-
 export type PublicLedger = {
   key: string;
   label: string;
 };
 
 export type StatusResponse = {
-  mode: StorageMode;
   configured: boolean;
   missing: string[];
   sheetError: string | null;
-  viewerName: string;
-  preview: boolean;
   ledgers: PublicLedger[];
   ledger: string;
   serviceAccountEmail: string | null;

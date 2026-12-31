@@ -6,18 +6,8 @@ export type Ledger = {
   sheetId: string;
 };
 
-export type PublicLedger = {
-  key: string;
-  label: string;
-};
-
 const KEY_RE = /^[a-z0-9-]{1,32}$/;
 const SHEET_ID_RE = /^[a-zA-Z0-9-_]{20,}$/;
-
-export const LOCAL_LEDGERS: PublicLedger[] = [
-  { key: "me", label: "Teerawut" },
-  { key: "mom", label: "คุณแม่" },
-];
 
 function cleanKey(value: string, fallback: string): string {
   const key = value.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
@@ -65,21 +55,6 @@ export function configuredLedgers(): Ledger[] {
     return [{ key: "me", label: "Teerawut", sheetId }];
   }
   return [];
-}
-
-export function publicLedgers(): PublicLedger[] {
-  const configured = configuredLedgers();
-  if (configured.length > 0) {
-    return configured.map(({ key, label }) => ({ key, label }));
-  }
-  return LOCAL_LEDGERS;
-}
-
-export function resolveLedger(requested: string | null | undefined): Ledger | null {
-  const ledgers = configuredLedgers();
-  if (ledgers.length === 0) return null;
-  const key = requested?.trim().toLowerCase() ?? "";
-  return ledgers.find((ledger) => ledger.key === key) ?? ledgers[0] ?? null;
 }
 
 export function ledgerKeyFromRequest(request: Request): string | null {

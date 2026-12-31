@@ -1,6 +1,6 @@
 import { JWT } from "google-auth-library";
 import { bangkokNowIso } from "./bangkok";
-import { catalogLedgers, resolveCatalogLedger } from "./ledger-catalog";
+import { resolveCatalogLedger } from "./ledger-catalog";
 import type { Entry, EntryInput } from "./types";
 import { SHEET_HEADERS } from "./types";
 import {
@@ -593,8 +593,4 @@ export async function appendStoredLedger(ledger: StoredLedger): Promise<void> {
   }
 
   storedLedgersCache = { at: Date.now(), ledgers: next };
-}
-
-export async function listCatalogLedgers() {
-  return catalogLedgers();
 }

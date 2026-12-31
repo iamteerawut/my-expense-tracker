@@ -1,6 +1,6 @@
 import { json, requirePerson } from "@/lib/auth";
 import { catalogLedgers, resolveCatalogLedger } from "@/lib/ledger-catalog";
-import { ledgerKeyFromRequest, publicLedgers } from "@/lib/ledgers";
+import { ledgerKeyFromRequest } from "@/lib/ledgers";
 import {
   isSheetConfigured,
   missingSheetSecrets,
@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   if (identity instanceof Response) return identity;
 
   const configured = isSheetConfigured();
-  let ledgers = publicLedgers();
+  let ledgers: { key: string; label: string }[] = [];
   let sheetError: string | null = null;
   if (configured) {
     try {
@@ -25,20 +25,17 @@ export async function GET(request: Request) {
   }
   const requested = ledgerKeyFromRequest(request);
   const selected = configured
-    ? ((await resolveCatalogLedger(requested).catch(() => null))?.key ?? ledgers[0]?.key ?? "me")
-    : (ledgers.find((ledger) => ledger.key === requested)?.key ?? ledgers[0]?.key ?? "me");
+    ? ((await resolveCatalogLedger(requested).catch(() => null))?.key ?? ledgers[0]?.key ?? "")
+    : "";
 
   if (configured && !sheetError && ledgers.length > 0) {
     sheetError = await probeSheet(selected);
   }
 
   return json({
-    mode: configured && ledgers.length > 0 && !sheetError ? "sheet" : "local",
     configured,
     missing: missingSheetSecrets(),
     sheetError,
-    viewerName: identity.name || "Teerawut",
-    preview: identity.preview,
     ledgers,
     ledger: selected,
     serviceAccountEmail: serviceAccountEmail(),

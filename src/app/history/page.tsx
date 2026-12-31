@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { EntryForm } from "@/components/EntryForm";
 import { useLedger } from "@/components/LedgerProvider";
 import { bangkokMonth, formatThaiDate, formatThaiMonth, monthOptions } from "@/lib/bangkok";
@@ -12,14 +13,12 @@ export default function HistoryPage() {
   const {
     ready,
     entriesReady,
+    canRecord,
     entries,
-    mode,
     ledger,
     loadEntries,
     editEntry,
     removeEntry,
-    importLocal,
-    localImportCount,
   } = useLedger();
   const currentMonth = bangkokMonth();
   const [month, setMonth] = useState(currentMonth);
@@ -56,115 +55,120 @@ export default function HistoryPage() {
     }
   }
 
-  async function handleImport() {
-    setBusy(true);
-    setMessage(null);
-    try {
-      const imported = await importLocal();
-      setMessage(`ส่งรายการในเครื่องไปที่ชีตแล้ว ${imported} รายการ`);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "นำเข้าไม่สำเร็จ");
-    } finally {
-      setBusy(false);
-    }
+  if (!ready) {
+    return <p className="text-sm text-[var(--muted)]">กำลังโหลด...</p>;
+  }
+
+  if (!canRecord) {
+    return (
+      <div className="space-y-5">
+        <p className="text-sm leading-6 text-[var(--muted)]">เพิ่มชีตก่อน จึงจะดูและบันทึกรายการได้</p>
+        <Link
+          href="/setup/add"
+          className="flex h-12 w-full items-center justify-center bg-[var(--ink)] text-sm font-medium text-[var(--bg)]"
+        >
+          เพิ่มชีต
+        </Link>
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-8">
       <section className="grid grid-cols-3 gap-3 border-b border-[var(--line)] pb-4">
         <Summary label="รายรับ" value={formatBaht(summary.income)} tone="income" />
         <Summary label="รายจ่าย" value={formatBaht(summary.expense)} tone="expense" />
         <Summary label="คงเหลือ" value={formatBaht(summary.balance)} tone="balance" />
       </section>
 
-      {mode === "sheet" && localImportCount > 0 ? (
-        <button
-          type="button"
-          onClick={() => void handleImport()}
-          disabled={busy}
-          className="text-left text-sm text-[var(--income)]"
-        >
-          ส่งรายการในเครื่อง {localImportCount} รายการไปที่ชีต
-        </button>
-      ) : null}
-
-      <section className="space-y-3">
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="ค้นหาชื่อรายการ"
-          className="h-10 w-full border-b border-[var(--line)] bg-transparent text-base outline-none"
-        />
-        <div className="grid grid-cols-2 gap-6">
-          <select
-            value={month}
-            onChange={(event) => setMonth(event.target.value)}
-            className="h-10 border-b border-[var(--line)] bg-transparent text-sm outline-none"
-          >
-            <option value="all">ทุกเดือน</option>
-            {months.map((value) => (
-              <option key={value} value={value}>
-                {formatThaiMonth(value)}
-              </option>
-            ))}
-          </select>
-          <select
-            value={type}
-            onChange={(event) => setType(event.target.value as "all" | EntryType)}
-            className="h-10 border-b border-[var(--line)] bg-transparent text-sm outline-none"
-          >
-            <option value="all">ทุกประเภท</option>
-            <option value="income">รายรับ</option>
-            <option value="expense">รายจ่าย</option>
-          </select>
+      <section className="border border-[var(--line)] px-4 py-4">
+        <h2 className="text-sm font-medium">กรองรายการ</h2>
+        <div className="mt-3 space-y-3">
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="ค้นหาชื่อรายการ"
+            className="h-10 w-full border-b border-[var(--line)] bg-transparent text-base outline-none"
+          />
+          <div className="grid grid-cols-2 gap-6">
+            <select
+              value={month}
+              onChange={(event) => setMonth(event.target.value)}
+              className="h-10 border-b border-[var(--line)] bg-transparent text-sm outline-none"
+            >
+              <option value="all">ทุกเดือน</option>
+              {months.map((value) => (
+                <option key={value} value={value}>
+                  {formatThaiMonth(value)}
+                </option>
+              ))}
+            </select>
+            <select
+              value={type}
+              onChange={(event) => setType(event.target.value as "all" | EntryType)}
+              className="h-10 border-b border-[var(--line)] bg-transparent text-sm outline-none"
+            >
+              <option value="all">ทุกประเภท</option>
+              <option value="income">รายรับ</option>
+              <option value="expense">รายจ่าย</option>
+            </select>
+          </div>
         </div>
       </section>
 
       {message ? <p className="text-sm text-[var(--muted)]">{message}</p> : null}
 
-      <ul>
-        {!entriesReady ? <li className="py-8 text-sm text-[var(--muted)]">กำลังโหลด...</li> : null}
-        {entriesReady && filtered.length === 0 ? (
-          <li className="border-t border-[var(--line)] py-8 text-sm text-[var(--muted)]">
-            ไม่พบรายการในช่วงนี้
-          </li>
-        ) : null}
-        {filtered.map((entry) => (
-          <li key={entry.id} className="border-t border-[var(--line)] py-3">
-            <div className="flex items-baseline justify-between gap-4">
-              <p className="min-w-0">{entry.name}</p>
-              <p
-                className={`shrink-0 tabular-nums ${
-                  entry.type === "income" ? "text-[var(--income)]" : "text-[var(--expense)]"
-                }`}
-              >
-                {entry.type === "income" ? "+" : "−"}
-                {formatBaht(entry.amount)}
-              </p>
-            </div>
-            <div className="mt-1 flex items-center justify-between gap-3">
-              <p className="min-w-0 text-xs text-[var(--muted)]">
-                {formatThaiDate(entry.date)}
-                {entry.time ? ` · ${entry.time}` : ""}
-                {" · "}
-                {entry.type === "income" ? "รายรับ" : "รายจ่าย"}
-              </p>
-              <div className="flex shrink-0 gap-4 text-sm">
-                <button type="button" onClick={() => setEditing(entry)} className="text-[var(--muted)]">
-                  แก้ไข
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPendingDelete(entry)}
-                  className="text-[var(--expense)]"
+      <section>
+        <div className="flex items-baseline justify-between gap-4">
+          <h2 className="text-sm font-medium">รายการ</h2>
+          {entriesReady ? (
+            <p className="text-xs text-[var(--muted)]">{filtered.length} รายการ</p>
+          ) : null}
+        </div>
+        <ul className="mt-3">
+          {!entriesReady ? <li className="py-8 text-sm text-[var(--muted)]">กำลังโหลด...</li> : null}
+          {entriesReady && filtered.length === 0 ? (
+            <li className="border-t border-[var(--line)] py-8 text-sm text-[var(--muted)]">
+              ไม่พบรายการในช่วงนี้
+            </li>
+          ) : null}
+          {filtered.map((entry) => (
+            <li key={entry.id} className="border-t border-[var(--line)] py-3">
+              <div className="flex items-baseline justify-between gap-4">
+                <p className="min-w-0">{entry.name}</p>
+                <p
+                  className={`shrink-0 tabular-nums ${
+                    entry.type === "income" ? "text-[var(--income)]" : "text-[var(--expense)]"
+                  }`}
                 >
-                  ลบ
-                </button>
+                  {entry.type === "income" ? "+" : "−"}
+                  {formatBaht(entry.amount)}
+                </p>
               </div>
-            </div>
-          </li>
-        ))}
-      </ul>
+              <div className="mt-1 flex items-center justify-between gap-3">
+                <p className="min-w-0 text-xs text-[var(--muted)]">
+                  {formatThaiDate(entry.date)}
+                  {entry.time ? ` · ${entry.time}` : ""}
+                  {" · "}
+                  {entry.type === "income" ? "รายรับ" : "รายจ่าย"}
+                </p>
+                <div className="flex shrink-0 gap-4 text-sm">
+                  <button type="button" onClick={() => setEditing(entry)} className="text-[var(--muted)]">
+                    แก้ไข
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingDelete(entry)}
+                    className="text-[var(--expense)]"
+                  >
+                    ลบ
+                  </button>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       {editing ? (
         <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/30 p-4 sm:items-center">

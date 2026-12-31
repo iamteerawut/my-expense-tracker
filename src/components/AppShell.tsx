@@ -15,19 +15,22 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { status, ledgers, ledger } = useLedger();
   const current = ledgers.find((item) => item.key === ledger);
+  const hideCurrentSheet = pathname === "/setup" || pathname.startsWith("/setup/");
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col bg-[var(--bg)] text-[var(--ink)]">
       <header className="sticky top-0 z-20 bg-[var(--bg)]/95 px-5 pb-4 pt-[max(1.1rem,env(safe-area-inset-top))] backdrop-blur">
         <div className="flex items-baseline justify-between gap-4">
           <h1 className="text-[1.35rem] font-medium tracking-tight">รายรับรายจ่าย</h1>
-          <Link href="/setup" className="text-sm text-[var(--muted)]">
-            {current?.label ?? "เพิ่มชีต"}
-          </Link>
+          {hideCurrentSheet || !current ? null : (
+            <Link href="/setup" className="text-sm text-[var(--muted)]">
+              {current.label}
+            </Link>
+          )}
         </div>
         {status?.sheetError ? (
           <p className="mt-3 text-sm leading-6 text-[var(--expense)]">
-            {status.sheetError} ใช้ข้อมูลในเครื่องไปก่อน
+            {status.sheetError}
           </p>
         ) : null}
       </header>
@@ -37,7 +40,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       <nav className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-md border-t border-[var(--line)] bg-[var(--bg)]/95 px-5 pb-[max(0.7rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur">
         <ul className="grid grid-cols-3">
           {NAV.map((item) => {
-            const active = pathname === item.href;
+            const active =
+              item.href === "/"
+                ? pathname === "/"
+                : pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
               <li key={item.href}>
                 <Link

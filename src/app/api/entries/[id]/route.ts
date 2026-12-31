@@ -24,7 +24,7 @@ export async function PATCH(
 
   const ledgerKey = ledgerKeyFromRequest(request);
   if (!(await sheetReady(ledgerKey))) {
-    return json({ error: "ยังไม่ได้เชื่อม Google Sheet", mode: "local" }, 409);
+    return json({ error: "เพิ่มชีตก่อนจึงจะบันทึกได้" }, 409);
   }
 
   const { id: rawId } = await context.params;
@@ -58,7 +58,7 @@ export async function DELETE(
 
   const ledgerKey = ledgerKeyFromRequest(request);
   if (!(await sheetReady(ledgerKey))) {
-    return json({ error: "ยังไม่ได้เชื่อม Google Sheet", mode: "local" }, 409);
+    return json({ error: "เพิ่มชีตก่อนจึงจะบันทึกได้" }, 409);
   }
 
   const { id: rawId } = await context.params;

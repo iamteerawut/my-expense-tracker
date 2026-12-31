@@ -21,12 +21,12 @@ export async function GET(request: Request) {
 
   const ledgerKey = ledgerKeyFromRequest(request);
   if (!(await sheetReady(ledgerKey))) {
-    return json({ mode: "local", entries: [] });
+    return json({ error: "เพิ่มชีตก่อนจึงจะบันทึกได้" }, 409);
   }
 
   try {
     const entries = await listSheetEntries(ledgerKey);
-    return json({ mode: "sheet", entries });
+    return json({ entries });
   } catch (error) {
     const mapped = sheetErrorResponse(error);
     return json({ error: mapped.message }, mapped.status);
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
 
   const ledgerKey = ledgerKeyFromRequest(request);
   if (!(await sheetReady(ledgerKey))) {
-    return json({ error: "ยังไม่ได้เชื่อม Google Sheet", mode: "local" }, 409);
+    return json({ error: "เพิ่มชีตก่อนจึงจะบันทึกได้" }, 409);
   }
 
   let body: unknown;
