@@ -118,7 +118,7 @@ export default function SetupPage() {
         <p>สถานะ: {mode === "sheet" ? "บันทึกลงชีตแล้ว" : "ยังใช้ข้อมูลในเครื่อง"}</p>
         {status?.missing?.length ? <p className="mt-2">ยังขาดค่า: {status.missing.join(", ")}</p> : null}
         {status?.sheetError ? <p className="mt-2 text-[var(--expense)]">{status.sheetError}</p> : null}
-        <p className="mt-3">บนเซิร์ฟเวอร์ใส่แค่ GOOGLE_SERVICE_ACCOUNT_JSON แล้วเพิ่มชีตจากหน้านี้</p>
+        <p className="mt-3">บนเซิร์ฟเวอร์ใส่แค่ GOOGLE_SERVICE_ACCOUNT_JSON แล้วเพิ่มชีตจากหน้านี้ รายชื่อชีตจะถูกเก็บในแท็บซ่อนของไฟล์ที่แชร์</p>
       </section>
     </div>
   );

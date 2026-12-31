@@ -13,12 +13,17 @@ import {
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly";
 const REGISTRY_TITLE = "app-ledgers";
-const REGISTRY_FILE = "income-tracker-sheet-registry";
 
 let authClient: JWT | null = null;
 let authEmail = "";
 const titleCache = new Map<string, { title: string; sheetId: number; at: number }>();
-let registryIdCache: string | null = null;
+const catalogHostIds = new Set<string>();
+let storedLedgersCache: {
+  at: number;
+  ledgers: { key: string; label: string; sheetId: string }[];
+} | null = null;
+
+type StoredLedger = { key: string; label: string; sheetId: string };
 
 type SheetConfig = {
   sheetId: string;
@@ -136,6 +141,18 @@ async function googleFetch(
   });
 
   if (!response.ok) {
+    const text = await response.text();
+    const google = readGoogleError(text);
+    if (
+      google.reason === "accessNotConfigured" ||
+      /has not been used|is disabled|API has not been enabled/i.test(google.message)
+    ) {
+      const api = url.includes("drive.googleapis.com") ? "Google Drive API" : "Google Sheets API";
+      throw new SheetError(`เปิด ${api} ใน Google Cloud Console แล้วลองใหม่`, 502);
+    }
+    if (google.reason === "storageQuotaExceeded") {
+      throw new SheetError("บัญชีบริการสร้างไฟล์ใหม่ใน Drive ไม่ได้", 502);
+    }
     if (response.status === 403 || response.status === 404) {
       throw new SheetError(deniedMessage, 502);
     }
@@ -434,67 +451,67 @@ export function sheetErrorResponse(error: unknown) {
   return { message: "เชื่อม Google Sheet ไม่สำเร็จ", status: 502 };
 }
 
-async function findRegistryId(config: SheetConfig): Promise<string | null> {
-  if (registryIdCache) return registryIdCache;
-  const query = encodeURIComponent(
-    `name = '${REGISTRY_FILE}' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`,
-  );
-  const data = (await googleFetch(
-    config,
-    `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,createdTime)&pageSize=10`,
-    {},
-    "เปิด Google Drive API ในโปรเจกต์เดียวกับ Google Sheets API แล้วลองใหม่",
-  )) as { files?: { id?: string; createdTime?: string }[] };
-  const files = [...(data.files ?? [])].sort((a, b) =>
-    String(a.createdTime ?? "").localeCompare(String(b.createdTime ?? "")),
-  );
-  const id = files[0]?.id ?? null;
-  if (id) registryIdCache = id;
-  return id;
-}
-
-async function registryConfig(create: boolean): Promise<SheetConfig | null> {
-  const credentials = readCredentials();
-  const probe = { sheetId: "registry", ...credentials };
-  const existing = await findRegistryId(probe);
-  if (existing) return { sheetId: existing, ...credentials };
-  if (!create) return null;
-
-  const created = (await googleFetch(
-    probe,
-    "https://sheets.googleapis.com/v4/spreadsheets",
-    {
-      method: "POST",
-      body: JSON.stringify({
-        properties: { title: REGISTRY_FILE },
-        sheets: [{ properties: { title: REGISTRY_TITLE } }],
-      }),
-    },
-    "สร้างที่เก็บรายชื่อชีตไม่ได้ ตรวจว่าเปิด Google Sheets API แล้ว",
-  )) as { spreadsheetId?: string };
-  if (!created.spreadsheetId) {
-    throw new SheetError("สร้างที่เก็บรายชื่อชีตไม่ได้", 502);
+function readGoogleError(text: string): { message: string; reason: string } {
+  try {
+    const parsed = JSON.parse(text) as {
+      error?: { message?: string; errors?: { reason?: string; message?: string }[] };
+    };
+    return {
+      message: parsed.error?.message ?? parsed.error?.errors?.[0]?.message ?? "",
+      reason: parsed.error?.errors?.[0]?.reason ?? "",
+    };
+  } catch {
+    return { message: "", reason: "" };
   }
-  registryIdCache = created.spreadsheetId;
-  const config = { sheetId: created.spreadsheetId, ...credentials };
-  const headerRange = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A1:C1`);
-  await sheetsFetch(config, `/values/${headerRange}?valueInputOption=RAW`, {
-    method: "PUT",
-    body: JSON.stringify({ values: [["key", "label", "sheetId"]] }),
-  });
-  return config;
 }
 
-export async function readStoredLedgers(): Promise<{ key: string; label: string; sheetId: string }[]> {
-  if (!isSheetConfigured()) return [];
-  const config = await registryConfig(false);
-  if (!config) return [];
+function mergeStoredLedgers(groups: StoredLedger[][]): StoredLedger[] {
+  const ledgers: StoredLedger[] = [];
+  const ids = new Set<string>();
+  const keys = new Set<string>();
+  for (const group of groups) {
+    for (const item of group) {
+      if (ids.has(item.sheetId) || keys.has(item.key)) continue;
+      ledgers.push(item);
+      ids.add(item.sheetId);
+      keys.add(item.key);
+    }
+  }
+  return ledgers;
+}
+
+async function listDriveSpreadsheets(config: SheetConfig): Promise<string[]> {
+  const ids = new Set(catalogHostIds);
+  let pageToken = "";
+  do {
+    const params = new URLSearchParams({
+      q: "mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false",
+      fields: "nextPageToken,files(id)",
+      pageSize: "100",
+      spaces: "drive",
+    });
+    if (pageToken) params.set("pageToken", pageToken);
+    const data = (await googleFetch(
+      config,
+      `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
+      {},
+      "เปิด Google Drive API ในโปรเจกต์เดียวกับ Google Sheets API แล้วลองใหม่",
+    )) as { files?: { id?: string }[]; nextPageToken?: string };
+    for (const file of data.files ?? []) {
+      if (file.id) ids.add(file.id);
+    }
+    pageToken = data.nextPageToken ?? "";
+  } while (pageToken);
+  return [...ids];
+}
+
+async function readCatalog(config: SheetConfig): Promise<StoredLedger[] | null> {
   const sheets = await spreadsheetSheets(config);
-  if (!sheets.some((sheet) => sheet.title === REGISTRY_TITLE)) return [];
+  if (!sheets.some((sheet) => sheet.title === REGISTRY_TITLE)) return null;
   const range = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A:C`);
   const data = (await sheetsFetch(config, `/values/${range}`)) as { values?: unknown[][] };
   const rows = data.values ?? [];
-  const ledgers: { key: string; label: string; sheetId: string }[] = [];
+  const ledgers: StoredLedger[] = [];
   for (const row of rows.slice(1)) {
     const key = String(row[0] ?? "").trim();
     const label = String(row[1] ?? "").trim();
@@ -504,42 +521,78 @@ export async function readStoredLedgers(): Promise<{ key: string; label: string;
   return ledgers;
 }
 
+async function writeCatalog(config: SheetConfig, ledgers: StoredLedger[]): Promise<void> {
+  const sheets = await spreadsheetSheets(config);
+  if (!sheets.some((sheet) => sheet.title === REGISTRY_TITLE)) {
+    await sheetsFetch(config, ":batchUpdate", {
+      method: "POST",
+      body: JSON.stringify({
+        requests: [{ addSheet: { properties: { title: REGISTRY_TITLE, hidden: true } } }],
+      }),
+    });
+  }
+  const clearRange = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A:C`);
+  await sheetsFetch(config, `/values/${clearRange}:clear`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  const values = [["key", "label", "sheetId"], ...ledgers.map((ledger) => [ledger.key, ledger.label, ledger.sheetId])];
+  const writeRange = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A1:C${values.length}`);
+  await sheetsFetch(config, `/values/${writeRange}?valueInputOption=RAW`, {
+    method: "PUT",
+    body: JSON.stringify({ values }),
+  });
+}
+
+export async function readStoredLedgers(): Promise<StoredLedger[]> {
+  if (!isSheetConfigured()) return [];
+  if (storedLedgersCache && Date.now() - storedLedgersCache.at < 15_000) {
+    return storedLedgersCache.ledgers;
+  }
+
+  const credentials = readCredentials();
+  const probe = { sheetId: "registry", ...credentials };
+  const spreadsheetIds = await listDriveSpreadsheets(probe);
+  const groups: StoredLedger[][] = [];
+  for (const sheetId of spreadsheetIds) {
+    try {
+      const rows = await readCatalog({ sheetId, ...credentials });
+      if (!rows) continue;
+      catalogHostIds.add(sheetId);
+      groups.push(rows);
+    } catch {
+      // Skip spreadsheets the service account can list but cannot read.
+    }
+  }
+  const ledgers = mergeStoredLedgers(groups);
+  storedLedgersCache = { at: Date.now(), ledgers };
+  return ledgers;
+}
+
 export async function prepareExternalSheet(sheetId: string): Promise<void> {
   const config = configForSheet(sheetId);
   const sheet = await firstSheetTitle(config);
   await ensureHeaders(config, sheet.title);
 }
 
-export async function appendStoredLedger(ledger: {
-  key: string;
-  label: string;
-  sheetId: string;
-}): Promise<void> {
-  const config = await registryConfig(true);
-  if (!config) throw new SheetError("สร้างที่เก็บรายชื่อชีตไม่ได้", 502);
-  const sheets = await spreadsheetSheets(config);
-  if (!sheets.some((sheet) => sheet.title === REGISTRY_TITLE)) {
-    await sheetsFetch(config, ":batchUpdate", {
-      method: "POST",
-      body: JSON.stringify({
-        requests: [{ addSheet: { properties: { title: REGISTRY_TITLE } } }],
-      }),
-    });
-    const headerRange = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A1:C1`);
-    await sheetsFetch(config, `/values/${headerRange}?valueInputOption=RAW`, {
-      method: "PUT",
-      body: JSON.stringify({ values: [["key", "label", "sheetId"]] }),
-    });
+export async function appendStoredLedger(ledger: StoredLedger): Promise<void> {
+  const existing = await readStoredLedgers();
+  const next = mergeStoredLedgers([existing, [ledger]]);
+  catalogHostIds.add(ledger.sheetId);
+  storedLedgersCache = null;
+
+  await writeCatalog(configForSheet(ledger.sheetId), next);
+
+  for (const hostId of catalogHostIds) {
+    if (hostId === ledger.sheetId) continue;
+    try {
+      await writeCatalog(configForSheet(hostId), next);
+    } catch {
+      // Keep the catalog on the sheet just added even if an older host is unavailable.
+    }
   }
-  const range = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A:C`);
-  await sheetsFetch(
-    config,
-    `/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
-    {
-      method: "POST",
-      body: JSON.stringify({ values: [[ledger.key, ledger.label, ledger.sheetId]] }),
-    },
-  );
+
+  storedLedgersCache = { at: Date.now(), ledgers: next };
 }
 
 export async function listCatalogLedgers() {
