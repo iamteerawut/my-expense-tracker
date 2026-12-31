@@ -13,7 +13,6 @@ export default function HistoryPage() {
     ready,
     entries,
     mode,
-    ledger,
     editEntry,
     removeEntry,
     importLocal,
@@ -34,35 +33,6 @@ export default function HistoryPage() {
     [entries, month, type, query],
   );
   const summary = totals(filtered);
-
-  async function downloadExcel() {
-    setBusy(true);
-    setMessage(null);
-    try {
-      const response = await fetch(`/api/export?ledger=${encodeURIComponent(ledger)}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(
-          mode === "sheet" ? { ids: filtered.map((entry) => entry.id) } : { entries: filtered },
-        ),
-      });
-      if (!response.ok) {
-        const data = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(data?.error || "ดาวน์โหลดไม่สำเร็จ");
-      }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `รายรับรายจ่าย-${month === "all" ? "ทั้งหมด" : month}.xlsx`;
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "ดาวน์โหลดไม่สำเร็จ");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function confirmDelete() {
     if (!pendingDelete) return;
@@ -140,14 +110,6 @@ export default function HistoryPage() {
             <option value="expense">รายจ่าย</option>
           </select>
         </div>
-        <button
-          type="button"
-          onClick={() => void downloadExcel()}
-          disabled={busy || filtered.length === 0}
-          className="text-sm text-[var(--ink)] underline decoration-[var(--line)] underline-offset-4 disabled:opacity-40"
-        >
-          ดาวน์โหลด Excel
-        </button>
       </section>
 
       {message ? <p className="text-sm text-[var(--muted)]">{message}</p> : null}

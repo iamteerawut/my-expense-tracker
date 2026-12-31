@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   cacheComponents: true,
-  serverExternalPackages: ["exceljs", "google-auth-library"],
+  serverExternalPackages: ["google-auth-library"],
   partialPrefetching: true,
   turbopack: {
     rules: {

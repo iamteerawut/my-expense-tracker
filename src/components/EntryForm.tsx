@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { bangkokToday, formatThaiDate } from "@/lib/bangkok";
 import { parseAmount } from "@/lib/money";
 import type { Entry, EntryInput, EntryType } from "@/lib/types";
@@ -10,10 +10,12 @@ type Props = {
   submitLabel: string;
   onSubmit: (input: EntryInput) => Promise<void>;
   onCancel?: () => void;
+  disabled?: boolean;
 };
 
-export function EntryForm({ initial, submitLabel, onSubmit, onCancel }: Props) {
+export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled = false }: Props) {
   const today = useMemo(() => bangkokToday(), []);
+  const amountRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(initial?.name ?? "");
   const [amount, setAmount] = useState(initial ? String(initial.amount) : "");
   const [type, setType] = useState<EntryType>(initial?.type ?? "expense");
@@ -37,6 +39,7 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel }: Props) {
       setError("กรุณาใส่จำนวนเงินให้ถูกต้อง");
       return;
     }
+    if (disabled) return;
     setBusy(true);
     try {
       await onSubmit({
@@ -53,6 +56,7 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel }: Props) {
         setShowTime(false);
         setDate(bangkokToday());
         setSaved(true);
+        amountRef.current?.focus();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ");
@@ -91,8 +95,10 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel }: Props) {
         <div className="flex items-end gap-2 border-b border-[var(--line)] pb-2">
           <span className="pb-1 text-2xl text-[var(--muted)]">฿</span>
           <input
+            ref={amountRef}
             inputMode="decimal"
             autoComplete="off"
+            autoFocus={!initial}
             placeholder="0.00"
             value={amount}
             onChange={(event) => setAmount(event.target.value)}
@@ -157,7 +163,7 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel }: Props) {
         ) : null}
         <button
           type="submit"
-          disabled={busy}
+          disabled={busy || disabled}
           className="h-12 flex-1 bg-[var(--ink)] text-sm font-medium text-[var(--bg)] disabled:opacity-50"
         >
           {busy ? "กำลังบันทึก..." : submitLabel}
