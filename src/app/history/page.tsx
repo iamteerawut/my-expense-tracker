@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { EntryForm } from "@/components/EntryForm";
 import { useLedger } from "@/components/LedgerProvider";
 import { bangkokMonth, formatThaiDate, formatThaiMonth, monthOptions } from "@/lib/bangkok";
@@ -11,8 +11,11 @@ import { filterEntries } from "@/lib/validate";
 export default function HistoryPage() {
   const {
     ready,
+    entriesReady,
     entries,
     mode,
+    ledger,
+    loadEntries,
     editEntry,
     removeEntry,
     importLocal,
@@ -26,6 +29,11 @@ export default function HistoryPage() {
   const [pendingDelete, setPendingDelete] = useState<Entry | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!ready) return;
+    void loadEntries();
+  }, [ready, ledger, loadEntries]);
 
   const months = useMemo(() => monthOptions(entries, currentMonth), [entries, currentMonth]);
   const filtered = useMemo(
@@ -115,8 +123,8 @@ export default function HistoryPage() {
       {message ? <p className="text-sm text-[var(--muted)]">{message}</p> : null}
 
       <ul>
-        {!ready ? <li className="py-8 text-sm text-[var(--muted)]">กำลังโหลด...</li> : null}
-        {ready && filtered.length === 0 ? (
+        {!entriesReady ? <li className="py-8 text-sm text-[var(--muted)]">กำลังโหลด...</li> : null}
+        {entriesReady && filtered.length === 0 ? (
           <li className="border-t border-[var(--line)] py-8 text-sm text-[var(--muted)]">
             ไม่พบรายการในช่วงนี้
           </li>

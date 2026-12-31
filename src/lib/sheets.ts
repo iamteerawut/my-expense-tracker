@@ -1,6 +1,7 @@
 import { JWT } from "google-auth-library";
 import { bangkokNowIso } from "./bangkok";
-import { configuredLedgers, resolveLedger } from "./ledgers";
+import { catalogLedgers, resolveCatalogLedger } from "./ledger-catalog";
+import { configuredLedgers } from "./ledgers";
 import type { Entry, EntryInput } from "./types";
 import { SHEET_HEADERS } from "./types";
 import {
@@ -11,6 +12,11 @@ import {
 } from "./validate";
 
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
+const REGISTRY_TITLE = "app-ledgers";
+
+let authClient: JWT | null = null;
+let authEmail = "";
+const titleCache = new Map<string, { title: string; sheetId: number; at: number }>();
 
 type SheetConfig = {
   sheetId: string;
@@ -46,7 +52,7 @@ export function isSheetConfigured(): boolean {
   return missingSheetSecrets().length === 0;
 }
 
-function readConfig(ledgerKey?: string | null): SheetConfig {
+function readCredentials(): { clientEmail: string; privateKey: string } {
   const missing = missingSheetSecrets();
   if (missing.length > 0) {
     throw new SheetError("ยังไม่ได้เชื่อม Google Sheet", 503);
@@ -68,22 +74,52 @@ function readConfig(ledgerKey?: string | null): SheetConfig {
   if (!clientEmail || !privateKey.includes("BEGIN PRIVATE KEY")) {
     throw new SheetError("คีย์บัญชีบริการไม่ครบ", 500);
   }
+  return { clientEmail, privateKey };
+}
 
-  const ledger = resolveLedger(ledgerKey);
+export function serviceAccountEmail(): string | null {
+  if (!process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim()) return null;
+  try {
+    const parsed = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON) as { client_email?: unknown };
+    return typeof parsed.client_email === "string" && parsed.client_email.trim()
+      ? parsed.client_email.trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readConfig(ledgerKey?: string | null): Promise<SheetConfig> {
+  const { clientEmail, privateKey } = readCredentials();
+  const ledger = await resolveCatalogLedger(ledgerKey);
   if (!ledger) {
     throw new SheetError("รหัส Google Sheet ไม่ถูกต้อง", 500);
   }
-
   return { sheetId: ledger.sheetId, clientEmail, privateKey };
 }
 
+function primaryConfig(): SheetConfig {
+  const { clientEmail, privateKey } = readCredentials();
+  const primary = configuredLedgers()[0];
+  if (!primary) throw new SheetError("รหัส Google Sheet ไม่ถูกต้อง", 500);
+  return { sheetId: primary.sheetId, clientEmail, privateKey };
+}
+
+function configForSheet(sheetId: string): SheetConfig {
+  const { clientEmail, privateKey } = readCredentials();
+  return { sheetId, clientEmail, privateKey };
+}
+
 async function accessToken(config: SheetConfig): Promise<string> {
-  const client = new JWT({
-    email: config.clientEmail,
-    key: config.privateKey,
-    scopes: [SHEETS_SCOPE],
-  });
-  const token = await client.getAccessToken();
+  if (!authClient || authEmail !== config.clientEmail) {
+    authClient = new JWT({
+      email: config.clientEmail,
+      key: config.privateKey,
+      scopes: [SHEETS_SCOPE],
+    });
+    authEmail = config.clientEmail;
+  }
+  const token = await authClient.getAccessToken();
   if (!token.token) {
     throw new SheetError("ยืนยันตัวตนกับ Google ไม่สำเร็จ", 502);
   }
@@ -126,20 +162,39 @@ function quoteSheetTitle(title: string): string {
   return `'${title.replace(/'/g, "''")}'`;
 }
 
-async function firstSheetTitle(config: SheetConfig): Promise<{ title: string; sheetId: number }> {
+async function spreadsheetSheets(
+  config: SheetConfig,
+): Promise<{ title: string; sheetId: number; index: number }[]> {
   const data = (await sheetsFetch(
     config,
     "?fields=sheets.properties(sheetId,title,index)",
   )) as {
     sheets?: { properties?: { sheetId?: number; title?: string; index?: number } }[];
   };
-  const sheets = [...(data.sheets ?? [])].sort(
-    (a, b) => (a.properties?.index ?? 0) - (b.properties?.index ?? 0),
-  );
-  const first = sheets[0]?.properties;
-  if (!first?.title || typeof first.sheetId !== "number") {
+  return (data.sheets ?? [])
+    .map((sheet) => sheet.properties)
+    .filter((properties): properties is { title: string; sheetId: number; index?: number } =>
+      Boolean(properties?.title) && typeof properties?.sheetId === "number",
+    )
+    .map((properties) => ({
+      title: properties.title,
+      sheetId: properties.sheetId,
+      index: properties.index ?? 0,
+    }))
+    .sort((a, b) => a.index - b.index);
+}
+
+async function firstSheetTitle(config: SheetConfig): Promise<{ title: string; sheetId: number }> {
+  const cached = titleCache.get(config.sheetId);
+  if (cached && Date.now() - cached.at < 5 * 60 * 1000) {
+    return { title: cached.title, sheetId: cached.sheetId };
+  }
+  const sheets = await spreadsheetSheets(config);
+  const first = sheets.find((sheet) => sheet.title !== REGISTRY_TITLE) ?? sheets[0];
+  if (!first) {
     throw new SheetError("ไม่พบแผ่นงานใน Google Sheet", 502);
   }
+  titleCache.set(config.sheetId, { title: first.title, sheetId: first.sheetId, at: Date.now() });
   return { title: first.title, sheetId: first.sheetId };
 }
 
@@ -246,6 +301,19 @@ async function readTable(config: SheetConfig): Promise<{
   return { title: sheet.title, sheetNumericId: sheet.sheetId, rows };
 }
 
+async function ensureHeaders(config: SheetConfig, title: string) {
+  const range = encodeURIComponent(`${quoteSheetTitle(title)}!A1:G1`);
+  const data = (await sheetsFetch(config, `/values/${range}`)) as { values?: unknown[][] };
+  const header = data.values?.[0] ?? [];
+  if (header.length === 0) {
+    await writeHeaders(config, title);
+    return;
+  }
+  if (!headerIndex(header)) {
+    throw new SheetError("หัวตารางในชีตไม่ตรงกับที่แอปใช้", 502);
+  }
+}
+
 async function writeHeaders(config: SheetConfig, title: string) {
   const range = encodeURIComponent(`${quoteSheetTitle(title)}!A1:G1`);
   await sheetsFetch(config, `/values/${range}?valueInputOption=RAW`, {
@@ -267,7 +335,7 @@ function entryValues(entry: Entry): (string | number)[] {
 }
 
 export async function listSheetEntries(ledgerKey?: string | null): Promise<Entry[]> {
-  const config = readConfig(ledgerKey);
+  const config = await readConfig(ledgerKey);
   const table = await readTable(config);
   return table.rows.map((row) => row.entry).sort(compareEntriesNewestFirst);
 }
@@ -276,14 +344,15 @@ export async function createSheetEntry(
   input: EntryInput,
   ledgerKey?: string | null,
 ): Promise<Entry> {
-  const config = readConfig(ledgerKey);
-  const table = await readTable(config);
+  const config = await readConfig(ledgerKey);
+  const sheet = await firstSheetTitle(config);
+  await ensureHeaders(config, sheet.title);
   const entry: Entry = {
     id: crypto.randomUUID(),
     ...input,
     created_at: bangkokNowIso(),
   };
-  const range = encodeURIComponent(`${quoteSheetTitle(table.title)}!A:G`);
+  const range = encodeURIComponent(`${quoteSheetTitle(sheet.title)}!A:G`);
   await sheetsFetch(
     config,
     `/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
@@ -300,7 +369,7 @@ export async function updateSheetEntry(
   input: EntryInput,
   ledgerKey?: string | null,
 ): Promise<Entry> {
-  const config = readConfig(ledgerKey);
+  const config = await readConfig(ledgerKey);
   const table = await readTable(config);
   const found = table.rows.find((row) => row.entry.id === id);
   if (!found) throw new SheetError("ไม่พบรายการนี้", 404);
@@ -321,7 +390,7 @@ export async function updateSheetEntry(
 }
 
 export async function deleteSheetEntry(id: string, ledgerKey?: string | null): Promise<void> {
-  const config = readConfig(ledgerKey);
+  const config = await readConfig(ledgerKey);
   const table = await readTable(config);
   const found = table.rows.find((row) => row.entry.id === id);
   if (!found) throw new SheetError("ไม่พบรายการนี้", 404);
@@ -347,7 +416,7 @@ export async function deleteSheetEntry(id: string, ledgerKey?: string | null): P
 export async function probeSheet(ledgerKey?: string | null): Promise<string | null> {
   if (!isSheetConfigured()) return null;
   try {
-    const config = readConfig(ledgerKey);
+    const config = await readConfig(ledgerKey);
     await firstSheetTitle(config);
     return null;
   } catch (error) {
@@ -361,4 +430,63 @@ export function sheetErrorResponse(error: unknown) {
     return { message: error.message, status: error.status };
   }
   return { message: "เชื่อม Google Sheet ไม่สำเร็จ", status: 502 };
+}
+
+export async function readStoredLedgers(): Promise<{ key: string; label: string; sheetId: string }[]> {
+  if (!isSheetConfigured()) return [];
+  const config = primaryConfig();
+  const sheets = await spreadsheetSheets(config);
+  if (!sheets.some((sheet) => sheet.title === REGISTRY_TITLE)) return [];
+  const range = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A:C`);
+  const data = (await sheetsFetch(config, `/values/${range}`)) as { values?: unknown[][] };
+  const rows = data.values ?? [];
+  const ledgers: { key: string; label: string; sheetId: string }[] = [];
+  for (const row of rows.slice(1)) {
+    const key = String(row[0] ?? "").trim();
+    const label = String(row[1] ?? "").trim();
+    const sheetId = String(row[2] ?? "").trim();
+    if (key && label && sheetId) ledgers.push({ key, label, sheetId });
+  }
+  return ledgers;
+}
+
+export async function prepareExternalSheet(sheetId: string): Promise<void> {
+  const config = configForSheet(sheetId);
+  const sheet = await firstSheetTitle(config);
+  await ensureHeaders(config, sheet.title);
+}
+
+export async function appendStoredLedger(ledger: {
+  key: string;
+  label: string;
+  sheetId: string;
+}): Promise<void> {
+  const config = primaryConfig();
+  const sheets = await spreadsheetSheets(config);
+  if (!sheets.some((sheet) => sheet.title === REGISTRY_TITLE)) {
+    await sheetsFetch(config, ":batchUpdate", {
+      method: "POST",
+      body: JSON.stringify({
+        requests: [{ addSheet: { properties: { title: REGISTRY_TITLE } } }],
+      }),
+    });
+    const headerRange = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A1:C1`);
+    await sheetsFetch(config, `/values/${headerRange}?valueInputOption=RAW`, {
+      method: "PUT",
+      body: JSON.stringify({ values: [["key", "label", "sheetId"]] }),
+    });
+  }
+  const range = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A:C`);
+  await sheetsFetch(
+    config,
+    `/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+    {
+      method: "POST",
+      body: JSON.stringify({ values: [[ledger.key, ledger.label, ledger.sheetId]] }),
+    },
+  );
+}
+
+export async function listCatalogLedgers() {
+  return catalogLedgers();
 }

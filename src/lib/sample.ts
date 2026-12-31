@@ -17,7 +17,8 @@ function createdAt(date: string, time: string, fallback: string, now: string): s
 
 export function sampleEntries(today = bangkokToday(), ledger = "me"): Entry[] {
   if (ledger === "mom") return momSampleEntries(today);
-  return mySampleEntries(today);
+  if (ledger === "me") return mySampleEntries(today);
+  return [];
 }
 
 function mySampleEntries(today: string): Entry[] {

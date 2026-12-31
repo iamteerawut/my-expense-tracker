@@ -10,12 +10,14 @@ import {
   type ReactNode,
 } from "react";
 import {
+  addLocalLedger,
   clearImportedLocalEntries,
   createLocalEntry,
   deleteLocalEntry,
   loadLocalEntries,
   localEntriesForImport,
   readActiveLedger,
+  readLocalLedgers,
   updateLocalEntry,
   writeActiveLedger,
 } from "@/lib/local-store";
@@ -24,6 +26,7 @@ import { compareEntriesNewestFirst } from "@/lib/validate";
 
 type LedgerContextValue = {
   ready: boolean;
+  entriesReady: boolean;
   mode: StorageMode;
   status: StatusResponse | null;
   entries: Entry[];
@@ -31,10 +34,11 @@ type LedgerContextValue = {
   ledger: string;
   ledgers: PublicLedger[];
   setLedger: (key: string) => void;
-  refresh: () => Promise<void>;
+  loadEntries: () => Promise<void>;
   addEntry: (input: EntryInput) => Promise<void>;
   editEntry: (id: string, input: EntryInput) => Promise<void>;
   removeEntry: (id: string) => Promise<void>;
+  addSheet: (label: string, sheet: string) => Promise<void>;
   importLocal: () => Promise<number>;
   localImportCount: number;
 };
@@ -56,13 +60,23 @@ function withLedger(path: string, ledger: string) {
   return `${url.pathname}${url.search}`;
 }
 
+function mergeLocalLedgers(ledgers: PublicLedger[]): PublicLedger[] {
+  const merged = [...ledgers];
+  for (const item of readLocalLedgers()) {
+    if (!merged.some((ledger) => ledger.key === item.key)) merged.push(item);
+  }
+  return merged;
+}
+
 export function LedgerProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
+  const [entriesReady, setEntriesReady] = useState(false);
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [localImportCount, setLocalImportCount] = useState(0);
   const [ledger, setLedgerState] = useState("me");
+  const [localLedgers, setLocalLedgers] = useState<PublicLedger[]>([]);
 
   const applyStatus = useCallback(async (ledgerKey: string) => {
     const statusRes = await fetch(withLedger("/api/status", ledgerKey), { cache: "no-store" });
@@ -72,35 +86,39 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
       return;
     }
     const nextStatus = (await statusRes.json()) as StatusResponse;
-    const selected = nextStatus.ledgers?.some((item) => item.key === ledgerKey)
+    const extras = nextStatus.mode === "local" ? readLocalLedgers() : [];
+    setLocalLedgers(extras);
+    const available = nextStatus.mode === "local" ? mergeLocalLedgers(nextStatus.ledgers ?? []) : nextStatus.ledgers;
+    const selected = available?.some((item) => item.key === ledgerKey)
       ? ledgerKey
       : nextStatus.ledger || ledgerKey;
     setLedgerState(selected);
     writeActiveLedger(selected);
     setStatus(nextStatus);
     setError(null);
+    setEntriesReady(false);
+    setReady(true);
+  }, []);
 
-    if (nextStatus.mode === "sheet") {
-      const entriesRes = await fetch(withLedger("/api/entries", selected), { cache: "no-store" });
+  const loadEntries = useCallback(async () => {
+    if (!status) return;
+    if (status.mode === "sheet") {
+      const entriesRes = await fetch(withLedger("/api/entries", ledger), { cache: "no-store" });
       if (!entriesRes.ok) {
         setError(await readError(entriesRes));
         setEntries([]);
-        setReady(true);
+        setEntriesReady(true);
         return;
       }
       const data = (await entriesRes.json()) as { entries: Entry[] };
       setEntries([...(data.entries ?? [])].sort(compareEntriesNewestFirst));
-      setLocalImportCount(localEntriesForImport(selected).length);
+      setLocalImportCount(localEntriesForImport(ledger).length);
     } else {
-      setEntries(loadLocalEntries(selected));
+      setEntries(loadLocalEntries(ledger));
       setLocalImportCount(0);
     }
-    setReady(true);
-  }, []);
-
-  const refresh = useCallback(async () => {
-    await applyStatus(ledger);
-  }, [applyStatus, ledger]);
+    setEntriesReady(true);
+  }, [ledger, status]);
 
   useEffect(() => {
     let cancelled = false;
@@ -131,13 +149,14 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
           body: JSON.stringify(input),
         });
         if (!response.ok) throw new Error(await readError(response));
-        await refresh();
+        const data = (await response.json()) as { entry: Entry };
+        setEntries((current) => [data.entry, ...current].sort(compareEntriesNewestFirst));
         return;
       }
-      createLocalEntry(ledger, input);
-      setEntries(loadLocalEntries(ledger));
+      const entry = createLocalEntry(ledger, input);
+      setEntries((current) => [entry, ...current].sort(compareEntriesNewestFirst));
     },
-    [ledger, refresh, status?.mode],
+    [ledger, status?.mode],
   );
 
   const editEntry = useCallback(
@@ -149,13 +168,16 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
           body: JSON.stringify(input),
         });
         if (!response.ok) throw new Error(await readError(response));
-        await refresh();
+        const data = (await response.json()) as { entry: Entry };
+        setEntries((current) =>
+          current.map((entry) => (entry.id === id ? data.entry : entry)).sort(compareEntriesNewestFirst),
+        );
         return;
       }
       updateLocalEntry(ledger, id, input);
       setEntries(loadLocalEntries(ledger));
     },
-    [ledger, refresh, status?.mode],
+    [ledger, status?.mode],
   );
 
   const removeEntry = useCallback(
@@ -165,13 +187,33 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
           method: "DELETE",
         });
         if (!response.ok) throw new Error(await readError(response));
-        await refresh();
+        setEntries((current) => current.filter((entry) => entry.id !== id));
         return;
       }
       deleteLocalEntry(ledger, id);
       setEntries(loadLocalEntries(ledger));
     },
-    [ledger, refresh, status?.mode],
+    [ledger, status?.mode],
+  );
+
+  const addSheet = useCallback(
+    async (label: string, sheet: string) => {
+      if (status?.mode === "sheet") {
+        const response = await fetch("/api/ledgers", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ label, sheet }),
+        });
+        if (!response.ok) throw new Error(await readError(response));
+        const data = (await response.json()) as { ledger: PublicLedger };
+        await applyStatus(data.ledger.key);
+        return;
+      }
+      const created = addLocalLedger(label);
+      setLocalLedgers(readLocalLedgers());
+      await applyStatus(created.key);
+    },
+    [applyStatus, status?.mode],
   );
 
   const importLocal = useCallback(async () => {
@@ -184,41 +226,56 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     if (!response.ok) throw new Error(await readError(response));
     const data = (await response.json()) as { imported: number };
     clearImportedLocalEntries(ledger);
-    await refresh();
+    await loadEntries();
     return data.imported;
-  }, [ledger, refresh]);
+  }, [ledger, loadEntries]);
+
+  const ledgers = useMemo(() => {
+    const base = status?.ledgers ?? [
+      { key: "me", label: "Teerawut" },
+      { key: "mom", label: "คุณแม่" },
+    ];
+    if (status?.mode === "sheet") return base;
+    const merged = [...base];
+    for (const item of localLedgers) {
+      if (!merged.some((ledgerItem) => ledgerItem.key === item.key)) merged.push(item);
+    }
+    return merged;
+  }, [localLedgers, status]);
 
   const value = useMemo<LedgerContextValue>(
     () => ({
       ready,
+      entriesReady,
       mode: status?.mode ?? "local",
       status,
       entries,
       error,
       ledger,
-      ledgers: status?.ledgers ?? [
-        { key: "me", label: "Teerawut" },
-        { key: "mom", label: "คุณแม่" },
-      ],
+      ledgers,
       setLedger,
-      refresh,
+      loadEntries,
       addEntry,
       editEntry,
       removeEntry,
+      addSheet,
       importLocal,
       localImportCount,
     }),
     [
       ready,
+      entriesReady,
       status,
       entries,
       error,
       ledger,
+      ledgers,
       setLedger,
-      refresh,
+      loadEntries,
       addEntry,
       editEntry,
       removeEntry,
+      addSheet,
       importLocal,
       localImportCount,
     ],

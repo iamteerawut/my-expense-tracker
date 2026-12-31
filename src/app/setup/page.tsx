@@ -1,27 +1,43 @@
 "use client";
 
+import { useState, type FormEvent } from "react";
 import { useLedger } from "@/components/LedgerProvider";
 
-const STEPS = [
-  "สร้าง Google Sheet ของแต่ละคนที่ต้องการแยกบัญชี",
-  "คัดลอกรหัสชีตจาก URL ส่วนระหว่าง /d/ กับ /edit",
-  "ที่ console.cloud.google.com เปิดใช้ Google Sheets API แล้วสร้างบัญชีบริการ",
-  "ในบัญชีบริการ เปิดแท็บ Keys แล้วสร้างคีย์แบบ JSON",
-  "แชร์ทุกชีตให้อีเมล client_email ของบัญชีบริการ และให้สิทธิ์ผู้แก้ไข",
-  "บน Vercel หรือ Cloudflare ใส่ GOOGLE_SERVICE_ACCOUNT_JSON และ GOOGLE_SHEETS ในตัวแปรสภาพแวดล้อม",
-  "รีเฟรชแอป แล้วเลือกชีตจากรายการด้านบน",
-];
-
 export default function SetupPage() {
-  const { status, mode, ledgers, ledger, setLedger } = useLedger();
+  const { status, mode, ledgers, ledger, setLedger, addSheet } = useLedger();
+  const [label, setLabel] = useState("คุณแม่");
+  const [sheet, setSheet] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const email = status?.serviceAccountEmail;
+
+  async function copyEmail() {
+    if (!email) return;
+    await navigator.clipboard.writeText(email);
+    setMessage("คัดลอกอีเมลแล้ว");
+  }
+
+  async function handleAdd(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await addSheet(label, sheet);
+      setSheet("");
+      setMessage("เพิ่มชีตแล้ว");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "เพิ่มชีตไม่สำเร็จ");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="space-y-8">
       <section>
-        <h2 className="text-lg font-medium">ชีต</h2>
-        <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
-          แต่ละไฟล์ Google Sheet เป็นบัญชีแยก เลือกไฟล์ที่ต้องการบันทึกได้จากรายการนี้
-        </p>
+        <h2 className="text-lg font-medium">ชีตที่ใช้</h2>
         <ul className="mt-4">
           {ledgers.map((item) => {
             const active = item.key === ledger;
@@ -43,39 +59,63 @@ export default function SetupPage() {
       </section>
 
       <section>
-        <h2 className="text-lg font-medium">เชื่อม Google Sheet</h2>
-        <p className="mt-3 text-sm leading-7 text-[var(--muted)]">
-          แต่ละคนใช้ชีตของตัวเอง บัญชีบริการชุดเดียวเปิดได้ทุกไฟล์ที่แชร์ให้
-          เมื่อเชื่อมแล้ว ประวัติจะอ่านจากชีต
-        </p>
-        <p className="mt-4 text-sm">
-          สถานะ: {mode === "sheet" ? "เชื่อมแล้ว" : "ยังใช้ข้อมูลตัวอย่าง"}
-        </p>
-        {status?.missing?.length ? (
-          <p className="mt-2 text-sm text-[var(--muted)]">ยังขาดค่า: {status.missing.join(", ")}</p>
-        ) : null}
-        {status?.sheetError ? (
-          <p className="mt-2 text-sm text-[var(--expense)]">{status.sheetError}</p>
-        ) : null}
+        <h2 className="text-lg font-medium">เพิ่มชีตของคุณแม่</h2>
+        <ol className="mt-3 space-y-2 text-sm leading-6 text-[var(--muted)]">
+          <li>1. สร้าง Google Sheet ใหม่</li>
+          <li>2. แชร์ชีตนั้นให้บัญชีบริการ เป็นผู้แก้ไข</li>
+          <li>3. วางลิงก์ชีต แล้วกดเพิ่ม</li>
+        </ol>
+        {email ? (
+          <div className="mt-4 border-t border-[var(--line)] pt-4">
+            <p className="text-xs text-[var(--muted)]">อีเมลที่ต้องแชร์ให้</p>
+            <p className="mt-1 break-all text-sm">{email}</p>
+            <button type="button" onClick={() => void copyEmail()} className="mt-2 text-sm underline decoration-[var(--line)] underline-offset-4">
+              คัดลอกอีเมล
+            </button>
+          </div>
+        ) : (
+          <p className="mt-4 text-sm leading-6 text-[var(--muted)]">
+            ตอนนี้ยังใช้ข้อมูลในเครื่อง เพิ่มชื่อชีตไว้ก่อนได้ เมื่อเชื่อม Google แล้ว ให้วางลิงก์ชีตจริง
+          </p>
+        )}
+
+        <form onSubmit={(event) => void handleAdd(event)} className="mt-5 space-y-4">
+          <label className="block">
+            <span className="mb-2 block text-xs text-[var(--muted)]">ชื่อ</span>
+            <input
+              value={label}
+              onChange={(event) => setLabel(event.target.value)}
+              className="h-11 w-full border-b border-[var(--line)] bg-transparent outline-none"
+            />
+          </label>
+          {mode === "sheet" ? (
+            <label className="block">
+              <span className="mb-2 block text-xs text-[var(--muted)]">ลิงก์ Google Sheet</span>
+              <input
+                value={sheet}
+                onChange={(event) => setSheet(event.target.value)}
+                placeholder="https://docs.google.com/spreadsheets/d/..."
+                className="h-11 w-full border-b border-[var(--line)] bg-transparent outline-none"
+              />
+            </label>
+          ) : null}
+          <button
+            type="submit"
+            disabled={busy}
+            className="h-12 w-full bg-[var(--ink)] text-sm font-medium text-[var(--bg)] disabled:opacity-50"
+          >
+            {busy ? "กำลังเพิ่ม..." : "เพิ่มชีต"}
+          </button>
+        </form>
+        {error ? <p className="mt-3 text-sm text-[var(--expense)]">{error}</p> : null}
+        {message ? <p className="mt-3 text-sm text-[var(--income)]">{message}</p> : null}
       </section>
 
-      <ol className="space-y-4">
-        {STEPS.map((step, index) => (
-          <li key={step} className="grid grid-cols-[1.5rem_1fr] gap-3 border-t border-[var(--line)] pt-4">
-            <span className="text-sm text-[var(--muted)]">{index + 1}</span>
-            <p className="text-sm leading-6">{step}</p>
-          </li>
-        ))}
-      </ol>
-
       <section className="border-t border-[var(--line)] pt-4 text-sm leading-7 text-[var(--muted)]">
-        <p>
-          ตัวอย่าง GOOGLE_SHEETS:{" "}
-          {`[{"key":"me","label":"Teerawut","sheetId":"..."},{"key":"mom","label":"คุณแม่","sheetId":"..."}]`}
-        </p>
-        <p className="mt-3">เพิ่มรายการใน JSON ได้เมื่อมีชีตมากกว่าสองไฟล์</p>
-        <p className="mt-3">หัวตาราง: id, date, time, name, type, amount, created_at</p>
-        <p className="mt-3">อย่าวางคีย์ในแชตหรือในโค้ด</p>
+        <p>สถานะ: {mode === "sheet" ? "เชื่อม Google Sheet แล้ว" : "ยังใช้ข้อมูลตัวอย่าง"}</p>
+        {status?.missing?.length ? <p className="mt-2">ยังขาดค่า: {status.missing.join(", ")}</p> : null}
+        {status?.sheetError ? <p className="mt-2 text-[var(--expense)]">{status.sheetError}</p> : null}
+        <p className="mt-3">เชื่อมครั้งแรกใช้บัญชีบริการชุดเดียว ชีตถัดไปเพิ่มจากหน้านี้ได้</p>
       </section>
     </div>
   );

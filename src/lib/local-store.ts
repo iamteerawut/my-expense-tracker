@@ -1,10 +1,11 @@
 import { sampleEntries } from "./sample";
-import type { Entry, EntryInput } from "./types";
+import type { Entry, EntryInput, PublicLedger } from "./types";
 import { compareEntriesNewestFirst } from "./validate";
 import { bangkokNowIso } from "./bangkok";
 
 const STORAGE_PREFIX = "teerawut-ledger-v3";
 const ACTIVE_KEY = "teerawut-ledger-active";
+const EXTRA_KEY = "teerawut-ledger-extra";
 
 type LocalState = {
   seeded: boolean;
@@ -26,6 +27,28 @@ export function readActiveLedger(): string {
 
 export function writeActiveLedger(ledger: string) {
   window.localStorage.setItem(ACTIVE_KEY, ledger);
+}
+
+export function readLocalLedgers(): PublicLedger[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(EXTRA_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as PublicLedger[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item) => item?.key && item?.label);
+  } catch {
+    return [];
+  }
+}
+
+export function addLocalLedger(label: string): PublicLedger {
+  const name = label.trim();
+  if (!name) throw new Error("กรุณาใส่ชื่อชีต");
+  const current = readLocalLedgers();
+  const ledger = { key: `sheet-${current.length + 1}`, label: name };
+  window.localStorage.setItem(EXTRA_KEY, JSON.stringify([...current, ledger]));
+  return ledger;
 }
 
 export function readLocalState(ledger: string): LocalState {

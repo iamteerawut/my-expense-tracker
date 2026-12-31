@@ -34,6 +34,7 @@ export type StatusResponse = {
   preview: boolean;
   ledgers: PublicLedger[];
   ledger: string;
+  serviceAccountEmail: string | null;
 };
 
 export const SHEET_HEADERS = [

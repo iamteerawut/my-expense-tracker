@@ -22,6 +22,7 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
   const [date, setDate] = useState(initial?.date ?? today);
   const [time, setTime] = useState(initial?.time ?? "");
   const [showTime, setShowTime] = useState(Boolean(initial?.time));
+  const [showDate, setShowDate] = useState(Boolean(initial));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -54,6 +55,7 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
         setAmount("");
         setTime("");
         setShowTime(false);
+        setShowDate(false);
         setDate(bangkokToday());
         setSaved(true);
         amountRef.current?.focus();
@@ -66,7 +68,7 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form onSubmit={handleSubmit} className="space-y-5">
       <div className="inline-flex border border-[var(--line)]" role="group" aria-label="ประเภทรายการ">
         <button
           type="button"
@@ -118,38 +120,35 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
         />
       </label>
 
-      <div className="grid grid-cols-2 gap-6">
-        <label className="block">
-          <span className="mb-2 block text-xs tracking-wide text-[var(--muted)]">วันที่</span>
-          <input
-            type="date"
-            value={date}
-            onChange={(event) => setDate(event.target.value)}
-            className="h-11 w-full border-b border-[var(--line)] bg-transparent text-base outline-none"
-          />
-          {date ? (
-            <span className="mt-1 block text-xs text-[var(--muted)]">{formatThaiDate(date)}</span>
-          ) : null}
-        </label>
-        <div>
-          <span className="mb-2 block text-xs tracking-wide text-[var(--muted)]">เวลา</span>
-          {showTime ? (
+      <div className="flex items-center justify-between gap-4 border-b border-[var(--line)] pb-3 text-sm">
+        {showDate ? (
+          <label className="flex min-w-0 flex-1 items-center gap-3">
+            <span className="shrink-0 text-[var(--muted)]">วันที่</span>
             <input
-              type="time"
-              value={time}
-              onChange={(event) => setTime(event.target.value)}
-              className="h-11 w-full border-b border-[var(--line)] bg-transparent text-base outline-none"
+              type="date"
+              value={date}
+              onChange={(event) => setDate(event.target.value)}
+              className="min-w-0 flex-1 bg-transparent outline-none"
             />
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowTime(true)}
-              className="h-11 w-full border-b border-[var(--line)] text-left text-sm text-[var(--muted)]"
-            >
-              ไม่บังคับ
-            </button>
-          )}
-        </div>
+          </label>
+        ) : (
+          <button type="button" onClick={() => setShowDate(true)} className="text-left">
+            {date === today ? "วันนี้" : formatThaiDate(date)}
+            <span className="text-[var(--muted)]"> · เปลี่ยนวันที่</span>
+          </button>
+        )}
+        {showTime ? (
+          <input
+            type="time"
+            value={time}
+            onChange={(event) => setTime(event.target.value)}
+            className="bg-transparent text-right outline-none"
+          />
+        ) : (
+          <button type="button" onClick={() => setShowTime(true)} className="text-[var(--muted)]">
+            เพิ่มเวลา
+          </button>
+        )}
       </div>
 
       {error ? <p className="text-sm text-[var(--expense)]">{error}</p> : null}
