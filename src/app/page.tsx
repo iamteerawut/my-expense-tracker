@@ -10,9 +10,8 @@ export default function HomePage() {
   const recent = entries.slice(0, 5);
 
   return (
-    <div className="space-y-5">
-      <section className="rounded-3xl bg-[var(--card)] p-4 shadow-[0_8px_30px_rgba(40,32,20,0.06)]">
-        <h2 className="mb-4 text-lg font-semibold">เพิ่มรายการ</h2>
+    <div className="space-y-10">
+      <section>
         {!ready ? (
           <p className="text-sm text-[var(--muted)]">กำลังโหลด...</p>
         ) : (
@@ -22,32 +21,32 @@ export default function HomePage() {
       </section>
 
       <section>
-        <h2 className="mb-2 text-sm font-medium text-[var(--muted)]">รายการล่าสุด</h2>
-        <ul className="space-y-2">
+        <h2 className="mb-3 text-xs tracking-wide text-[var(--muted)]">ล่าสุด</h2>
+        <ul>
           {recent.map((entry) => (
             <li
               key={entry.id}
-              className="flex items-center justify-between rounded-2xl bg-[var(--card)] px-4 py-3"
+              className="flex items-baseline justify-between gap-4 border-t border-[var(--line)] py-3.5"
             >
               <div>
-                <p className="font-medium">{entry.name}</p>
-                <p className="text-xs text-[var(--muted)]">
+                <p>{entry.name}</p>
+                <p className="mt-0.5 text-xs text-[var(--muted)]">
                   {formatThaiDate(entry.date)}
                   {entry.time ? ` · ${entry.time}` : ""}
                 </p>
               </div>
               <p
-                className={`font-semibold ${
+                className={`shrink-0 tabular-nums ${
                   entry.type === "income" ? "text-[var(--income)]" : "text-[var(--expense)]"
                 }`}
               >
-                {entry.type === "income" ? "+" : "-"}
+                {entry.type === "income" ? "+" : "−"}
                 {formatBaht(entry.amount)}
               </p>
             </li>
           ))}
           {ready && recent.length === 0 ? (
-            <li className="rounded-2xl bg-[var(--card)] px-4 py-6 text-center text-sm text-[var(--muted)]">
+            <li className="border-t border-[var(--line)] py-8 text-sm text-[var(--muted)]">
               ยังไม่มีรายการ
             </li>
           ) : null}

@@ -9,8 +9,16 @@ import type { Entry, EntryType } from "@/lib/types";
 import { filterEntries } from "@/lib/validate";
 
 export default function HistoryPage() {
-  const { ready, entries, mode, editEntry, removeEntry, importLocal, localImportCount } =
-    useLedger();
+  const {
+    ready,
+    entries,
+    mode,
+    ledger,
+    editEntry,
+    removeEntry,
+    importLocal,
+    localImportCount,
+  } = useLedger();
   const currentMonth = bangkokMonth();
   const [month, setMonth] = useState(currentMonth);
   const [type, setType] = useState<"all" | EntryType>("all");
@@ -31,13 +39,11 @@ export default function HistoryPage() {
     setBusy(true);
     setMessage(null);
     try {
-      const response = await fetch("/api/export", {
+      const response = await fetch(`/api/export?ledger=${encodeURIComponent(ledger)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(
-          mode === "sheet"
-            ? { ids: filtered.map((entry) => entry.id) }
-            : { entries: filtered },
+          mode === "sheet" ? { ids: filtered.map((entry) => entry.id) } : { entries: filtered },
         ),
       });
       if (!response.ok) {
@@ -86,11 +92,11 @@ export default function HistoryPage() {
   }
 
   return (
-    <div className="space-y-4">
-      <section className="grid grid-cols-3 gap-2">
-        <SummaryCard label="รายรับ" value={formatBaht(summary.income)} tone="income" />
-        <SummaryCard label="รายจ่าย" value={formatBaht(summary.expense)} tone="expense" />
-        <SummaryCard label="คงเหลือ" value={formatBaht(summary.balance)} tone="balance" />
+    <div className="space-y-8">
+      <section className="grid grid-cols-3 gap-3 border-b border-[var(--line)] pb-5">
+        <Summary label="รายรับ" value={formatBaht(summary.income)} tone="income" />
+        <Summary label="รายจ่าย" value={formatBaht(summary.expense)} tone="expense" />
+        <Summary label="คงเหลือ" value={formatBaht(summary.balance)} tone="balance" />
       </section>
 
       {mode === "sheet" && localImportCount > 0 ? (
@@ -98,24 +104,24 @@ export default function HistoryPage() {
           type="button"
           onClick={() => void handleImport()}
           disabled={busy}
-          className="w-full rounded-2xl bg-[var(--income-soft)] px-4 py-3 text-left text-sm text-[var(--income)]"
+          className="text-left text-sm text-[var(--income)]"
         >
-          มีรายการในเครื่อง {localImportCount} รายการ กดเพื่อส่งไปที่ Google Sheet
+          ส่งรายการในเครื่อง {localImportCount} รายการไปที่ชีต
         </button>
       ) : null}
 
-      <section className="space-y-2 rounded-3xl bg-[var(--card)] p-3">
+      <section className="space-y-4">
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="ค้นหาชื่อรายการ"
-          className="h-11 w-full rounded-2xl border border-[var(--line)] bg-[var(--paper)] px-3 text-base outline-none"
+          className="h-10 w-full border-b border-[var(--line)] bg-transparent text-base outline-none"
         />
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-6">
           <select
             value={month}
             onChange={(event) => setMonth(event.target.value)}
-            className="h-11 rounded-2xl border border-[var(--line)] bg-[var(--paper)] px-3 text-sm"
+            className="h-10 border-b border-[var(--line)] bg-transparent text-sm outline-none"
           >
             <option value="all">ทุกเดือน</option>
             {months.map((value) => (
@@ -127,7 +133,7 @@ export default function HistoryPage() {
           <select
             value={type}
             onChange={(event) => setType(event.target.value as "all" | EntryType)}
-            className="h-11 rounded-2xl border border-[var(--line)] bg-[var(--paper)] px-3 text-sm"
+            className="h-10 border-b border-[var(--line)] bg-transparent text-sm outline-none"
           >
             <option value="all">ทุกประเภท</option>
             <option value="income">รายรับ</option>
@@ -138,7 +144,7 @@ export default function HistoryPage() {
           type="button"
           onClick={() => void downloadExcel()}
           disabled={busy || filtered.length === 0}
-          className="h-11 w-full rounded-2xl bg-[var(--ink)] text-sm font-medium text-[var(--paper)] disabled:opacity-50"
+          className="text-sm text-[var(--ink)] underline decoration-[var(--line)] underline-offset-4 disabled:opacity-40"
         >
           ดาวน์โหลด Excel
         </button>
@@ -146,23 +152,19 @@ export default function HistoryPage() {
 
       {message ? <p className="text-sm text-[var(--muted)]">{message}</p> : null}
 
-      <ul className="space-y-2">
-        {!ready ? (
-          <li className="rounded-2xl bg-[var(--card)] px-4 py-6 text-center text-sm text-[var(--muted)]">
-            กำลังโหลด...
-          </li>
-        ) : null}
+      <ul>
+        {!ready ? <li className="py-8 text-sm text-[var(--muted)]">กำลังโหลด...</li> : null}
         {ready && filtered.length === 0 ? (
-          <li className="rounded-2xl bg-[var(--card)] px-4 py-6 text-center text-sm text-[var(--muted)]">
+          <li className="border-t border-[var(--line)] py-8 text-sm text-[var(--muted)]">
             ไม่พบรายการในช่วงนี้
           </li>
         ) : null}
         {filtered.map((entry) => (
-          <li key={entry.id} className="rounded-2xl bg-[var(--card)] px-4 py-3">
-            <div className="flex items-start justify-between gap-3">
+          <li key={entry.id} className="border-t border-[var(--line)] py-4">
+            <div className="flex items-baseline justify-between gap-4">
               <div>
-                <p className="font-medium">{entry.name}</p>
-                <p className="text-xs text-[var(--muted)]">
+                <p>{entry.name}</p>
+                <p className="mt-0.5 text-xs text-[var(--muted)]">
                   {formatThaiDate(entry.date)}
                   {entry.time ? ` · ${entry.time}` : ""}
                   {" · "}
@@ -170,26 +172,22 @@ export default function HistoryPage() {
                 </p>
               </div>
               <p
-                className={`shrink-0 font-semibold ${
+                className={`shrink-0 tabular-nums ${
                   entry.type === "income" ? "text-[var(--income)]" : "text-[var(--expense)]"
                 }`}
               >
-                {entry.type === "income" ? "+" : "-"}
+                {entry.type === "income" ? "+" : "−"}
                 {formatBaht(entry.amount)}
               </p>
             </div>
-            <div className="mt-3 flex gap-2">
-              <button
-                type="button"
-                onClick={() => setEditing(entry)}
-                className="h-10 flex-1 rounded-xl bg-[var(--chip)] text-sm font-medium"
-              >
+            <div className="mt-3 flex gap-4 text-sm">
+              <button type="button" onClick={() => setEditing(entry)} className="text-[var(--muted)]">
                 แก้ไข
               </button>
               <button
                 type="button"
                 onClick={() => setPendingDelete(entry)}
-                className="h-10 flex-1 rounded-xl bg-[var(--expense-soft)] text-sm font-medium text-[var(--expense)]"
+                className="text-[var(--expense)]"
               >
                 ลบ
               </button>
@@ -199,13 +197,20 @@ export default function HistoryPage() {
       </ul>
 
       {editing ? (
-        <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/40 p-3 sm:items-center">
-          <div className="flex max-h-[min(92dvh,720px)] w-full max-w-md flex-col rounded-3xl bg-[var(--paper)] p-4">
-            <h2 className="mb-3 shrink-0 text-lg font-semibold">แก้ไขรายการ</h2>
-            <div className="min-h-0 flex-1 overflow-y-auto pb-2">
+        <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/30 p-4 sm:items-center">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-entry-title"
+            className="flex max-h-[min(92dvh,720px)] w-full max-w-md flex-col bg-[var(--bg)] p-5"
+          >
+            <h2 id="edit-entry-title" className="mb-5 shrink-0 text-lg font-medium">
+              แก้ไขรายการ
+            </h2>
+            <div className="min-h-0 flex-1 overflow-y-auto">
               <EntryForm
                 initial={editing}
-                submitLabel="บันทึกการแก้ไข"
+                submitLabel="บันทึก"
                 onCancel={() => setEditing(null)}
                 onSubmit={async (input) => {
                   await editEntry(editing.id, input);
@@ -218,25 +223,28 @@ export default function HistoryPage() {
       ) : null}
 
       {pendingDelete ? (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-[var(--card)] p-5">
-            <h2 className="text-lg font-semibold">ลบรายการนี้?</h2>
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/30 p-5">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-entry-title"
+            className="w-full max-w-sm bg-[var(--bg)] p-5"
+          >
+            <h2 id="delete-entry-title" className="text-lg font-medium">
+              ลบรายการนี้?
+            </h2>
             <p className="mt-2 text-sm text-[var(--muted)]">
               {pendingDelete.name} · {formatBaht(pendingDelete.amount)}
             </p>
-            <div className="mt-4 flex gap-2">
-              <button
-                type="button"
-                onClick={() => setPendingDelete(null)}
-                className="h-11 flex-1 rounded-2xl bg-[var(--chip)] font-medium"
-              >
+            <div className="mt-6 flex justify-end gap-5 text-sm">
+              <button type="button" onClick={() => setPendingDelete(null)} className="text-[var(--muted)]">
                 ยกเลิก
               </button>
               <button
                 type="button"
                 onClick={() => void confirmDelete()}
                 disabled={busy}
-                className="h-11 flex-1 rounded-2xl bg-[var(--expense)] font-medium text-white"
+                className="text-[var(--expense)]"
               >
                 ลบ
               </button>
@@ -248,7 +256,7 @@ export default function HistoryPage() {
   );
 }
 
-function SummaryCard({
+function Summary({
   label,
   value,
   tone,
@@ -264,9 +272,9 @@ function SummaryCard({
         ? "text-[var(--expense)]"
         : "text-[var(--ink)]";
   return (
-    <div className="rounded-2xl bg-[var(--card)] px-2 py-3 text-center">
-      <p className="text-[11px] text-[var(--muted)]">{label}</p>
-      <p className={`mt-1 text-sm font-semibold ${color}`}>{value}</p>
+    <div>
+      <p className="text-xs text-[var(--muted)]">{label}</p>
+      <p className={`mt-1 text-sm tabular-nums ${color}`}>{value}</p>
     </div>
   );
 }

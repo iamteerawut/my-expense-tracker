@@ -1,6 +1,6 @@
 import { JWT } from "google-auth-library";
 import { bangkokNowIso } from "./bangkok";
-import { normalizeSheetId } from "./sheet-id";
+import { configuredLedgers, resolveLedger } from "./ledgers";
 import type { Entry, EntryInput } from "./types";
 import { SHEET_HEADERS } from "./types";
 import {
@@ -36,8 +36,8 @@ export function missingSheetSecrets(): string[] {
   if (!process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim()) {
     missing.push("GOOGLE_SERVICE_ACCOUNT_JSON");
   }
-  if (!process.env.GOOGLE_SHEET_ID?.trim()) {
-    missing.push("GOOGLE_SHEET_ID");
+  if (configuredLedgers().length === 0) {
+    missing.push("GOOGLE_SHEETS หรือ GOOGLE_SHEET_ID");
   }
   return missing;
 }
@@ -46,7 +46,7 @@ export function isSheetConfigured(): boolean {
   return missingSheetSecrets().length === 0;
 }
 
-function readConfig(): SheetConfig {
+function readConfig(ledgerKey?: string | null): SheetConfig {
   const missing = missingSheetSecrets();
   if (missing.length > 0) {
     throw new SheetError("ยังไม่ได้เชื่อม Google Sheet", 503);
@@ -69,12 +69,12 @@ function readConfig(): SheetConfig {
     throw new SheetError("คีย์บัญชีบริการไม่ครบ", 500);
   }
 
-  const sheetId = normalizeSheetId(process.env.GOOGLE_SHEET_ID ?? "");
-  if (!/^[a-zA-Z0-9-_]{20,}$/.test(sheetId)) {
+  const ledger = resolveLedger(ledgerKey);
+  if (!ledger) {
     throw new SheetError("รหัส Google Sheet ไม่ถูกต้อง", 500);
   }
 
-  return { sheetId, clientEmail, privateKey };
+  return { sheetId: ledger.sheetId, clientEmail, privateKey };
 }
 
 async function accessToken(config: SheetConfig): Promise<string> {
@@ -266,14 +266,17 @@ function entryValues(entry: Entry): (string | number)[] {
   ];
 }
 
-export async function listSheetEntries(): Promise<Entry[]> {
-  const config = readConfig();
+export async function listSheetEntries(ledgerKey?: string | null): Promise<Entry[]> {
+  const config = readConfig(ledgerKey);
   const table = await readTable(config);
   return table.rows.map((row) => row.entry).sort(compareEntriesNewestFirst);
 }
 
-export async function createSheetEntry(input: EntryInput): Promise<Entry> {
-  const config = readConfig();
+export async function createSheetEntry(
+  input: EntryInput,
+  ledgerKey?: string | null,
+): Promise<Entry> {
+  const config = readConfig(ledgerKey);
   const table = await readTable(config);
   const entry: Entry = {
     id: crypto.randomUUID(),
@@ -292,8 +295,12 @@ export async function createSheetEntry(input: EntryInput): Promise<Entry> {
   return entry;
 }
 
-export async function updateSheetEntry(id: string, input: EntryInput): Promise<Entry> {
-  const config = readConfig();
+export async function updateSheetEntry(
+  id: string,
+  input: EntryInput,
+  ledgerKey?: string | null,
+): Promise<Entry> {
+  const config = readConfig(ledgerKey);
   const table = await readTable(config);
   const found = table.rows.find((row) => row.entry.id === id);
   if (!found) throw new SheetError("ไม่พบรายการนี้", 404);
@@ -313,8 +320,8 @@ export async function updateSheetEntry(id: string, input: EntryInput): Promise<E
   return entry;
 }
 
-export async function deleteSheetEntry(id: string): Promise<void> {
-  const config = readConfig();
+export async function deleteSheetEntry(id: string, ledgerKey?: string | null): Promise<void> {
+  const config = readConfig(ledgerKey);
   const table = await readTable(config);
   const found = table.rows.find((row) => row.entry.id === id);
   if (!found) throw new SheetError("ไม่พบรายการนี้", 404);
@@ -337,10 +344,10 @@ export async function deleteSheetEntry(id: string): Promise<void> {
   });
 }
 
-export async function probeSheet(): Promise<string | null> {
+export async function probeSheet(ledgerKey?: string | null): Promise<string | null> {
   if (!isSheetConfigured()) return null;
   try {
-    const config = readConfig();
+    const config = readConfig(ledgerKey);
     await firstSheetTitle(config);
     return null;
   } catch (error) {

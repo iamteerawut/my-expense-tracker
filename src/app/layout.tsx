@@ -7,19 +7,19 @@ import "./globals.css";
 
 const thai = Noto_Sans_Thai({
   subsets: ["thai", "latin"],
-  weight: ["400", "500", "600", "700"],
+  weight: ["400", "500", "600"],
 });
 
 export const metadata: Metadata = {
   title: "บันทึกรายรับรายจ่าย",
-  description: "บันทึกรายรับรายจ่ายส่วนตัวของ Teerawut สกุลเงินบาท",
+  description: "บันทึกรายรับรายจ่ายส่วนตัว สกุลเงินบาท",
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#f4efe6",
+  themeColor: "#f6f5f2",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

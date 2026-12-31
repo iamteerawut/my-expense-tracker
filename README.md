@@ -1,25 +1,45 @@
 # บันทึกรายรับรายจ่าย
 
-แอปบันทึกรายรับรายจ่ายส่วนตัวของ Teerawut หน้าจอภาษาไทย สกุลเงินบาท เขตเวลา Asia/Bangkok
+แอปบันทึกรายรับรายจ่ายภาษาไทย สกุลเงินบาท เขตเวลา Asia/Bangkok
 
 ใช้ได้ทันทีด้วยข้อมูลตัวอย่างในเครื่อง เมื่อเชื่อม Google Sheet แล้ว ชีตจะเป็นแหล่งข้อมูลหลัก
 
+## หลายชีต
+
+ใช้บัญชีบริการชุดเดียว แล้วแชร์ทุกชีตให้อีเมลนั้น
+
+ตั้งค่า `GOOGLE_SHEETS` เป็น JSON เช่น
+
+```json
+[
+  {"key":"me","label":"Teerawut","sheetId":"SHEET_ID_1"},
+  {"key":"mom","label":"คุณแม่","sheetId":"SHEET_ID_2"}
+]
+```
+
+ถ้ามีชีตเดียว ใช้ `GOOGLE_SHEET_ID` แทนได้
+
 ## เชื่อม Google Sheet
 
-วิธีนี้ใช้บัญชีบริการของ Google เพราะเสถียรสำหรับแอปบนเซิร์ฟเวอร์
-
-1. สร้าง Google Sheet ใหม่
+1. สร้าง Google Sheet
 2. คัดลอกรหัสชีตจาก URL ส่วนระหว่าง `/d/` กับ `/edit`
-3. ที่ [Google Cloud Console](https://console.cloud.google.com/) สร้างโปรเจกต์ แล้วเปิดใช้ **Google Sheets API**
-4. สร้างบัญชีบริการ (Service Account) แล้วสร้างคีย์ JSON และดาวน์โหลดไฟล์
-5. คัดลอก `client_email` จากไฟล์ JSON
-6. แชร์ชีตให้อีเมลนั้น และให้สิทธิ์ **ผู้แก้ไข**
-7. ใส่ค่าในการ์ด Secrets ของแอป ห้ามวางในแชตหรือในโค้ด
-   - `GOOGLE_SHEET_ID` รหัสชีตหรือลิงก์ทั้งเส้น
+3. ที่ [Google Cloud Console](https://console.cloud.google.com/) เปิดใช้ **Google Sheets API**
+4. สร้างบัญชีบริการ เปิดแท็บ **Keys** แล้วสร้างคีย์ JSON
+5. แชร์ชีตให้อีเมล `client_email` และให้สิทธิ์ **ผู้แก้ไข**
+6. ใส่ค่าในตัวแปรสภาพแวดล้อมของโฮสต์ ห้ามวางในแชตหรือในโค้ด
    - `GOOGLE_SERVICE_ACCOUNT_JSON` เนื้อหาทั้งไฟล์ JSON
-8. รีเฟรชแอป ป้ายด้านบนต้องขึ้นว่า **ชีตเชื่อมแล้ว**
+   - `GOOGLE_SHEETS` หรือ `GOOGLE_SHEET_ID`
+7. รีเฟรชแอป
 
 หัวตารางที่แอปใช้: `id`, `date`, `time`, `name`, `type`, `amount`, `created_at`
+
+## ขึ้น Vercel หรือ Cloudflare
+
+Vercel ใช้ `npm run build` ได้โดยตรง
+
+Cloudflare ใช้ OpenNext และเปิด `nodejs_compat`
+
+บนแผนฟรี ให้ปิดการเข้าถึงสาธารณะด้วย Vercel Authentication หรือ Cloudflare Access
 
 ## รันในเครื่อง
 

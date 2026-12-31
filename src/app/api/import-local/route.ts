@@ -1,4 +1,5 @@
 import { json, requirePerson } from "@/lib/auth";
+import { ledgerKeyFromRequest } from "@/lib/ledgers";
 import {
   createSheetEntry,
   isSheetConfigured,
@@ -12,7 +13,8 @@ export async function POST(request: Request) {
   const identity = await requirePerson(request);
   if (identity instanceof Response) return identity;
 
-  if (!isSheetConfigured() || (await probeSheet())) {
+  const ledgerKey = ledgerKeyFromRequest(request);
+  if (!isSheetConfigured() || (await probeSheet(ledgerKey))) {
     return json({ error: "ยังไม่ได้เชื่อม Google Sheet" }, 409);
   }
 
@@ -29,7 +31,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const existing = await listSheetEntries();
+    const existing = await listSheetEntries(ledgerKey);
     const fingerprints = new Set(
       existing.map((entry) => `${entry.date}|${entry.time}|${entry.name}|${entry.type}|${entry.amount}`),
     );
@@ -39,7 +41,7 @@ export async function POST(request: Request) {
       if (!parsed.ok) continue;
       const key = `${parsed.value.date}|${parsed.value.time}|${parsed.value.name}|${parsed.value.type}|${parsed.value.amount}`;
       if (fingerprints.has(key)) continue;
-      await createSheetEntry(parsed.value);
+      await createSheetEntry(parsed.value, ledgerKey);
       fingerprints.add(key);
       imported += 1;
     }

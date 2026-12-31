@@ -3,21 +3,35 @@ import type { Entry, EntryInput } from "./types";
 import { compareEntriesNewestFirst } from "./validate";
 import { bangkokNowIso } from "./bangkok";
 
-const STORAGE_KEY = "teerawut-ledger-v2";
+const STORAGE_PREFIX = "teerawut-ledger-v3";
+const ACTIVE_KEY = "teerawut-ledger-active";
 
 type LocalState = {
   seeded: boolean;
   entries: Entry[];
 };
 
+function storageKey(ledger: string) {
+  return `${STORAGE_PREFIX}:${ledger || "me"}`;
+}
+
 function emptyState(): LocalState {
   return { seeded: false, entries: [] };
 }
 
-export function readLocalState(): LocalState {
+export function readActiveLedger(): string {
+  if (typeof window === "undefined") return "me";
+  return window.localStorage.getItem(ACTIVE_KEY) || "me";
+}
+
+export function writeActiveLedger(ledger: string) {
+  window.localStorage.setItem(ACTIVE_KEY, ledger);
+}
+
+export function readLocalState(ledger: string): LocalState {
   if (typeof window === "undefined") return emptyState();
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey(ledger));
     if (!raw) return emptyState();
     const parsed = JSON.parse(raw) as LocalState;
     if (!parsed || !Array.isArray(parsed.entries)) return emptyState();
@@ -27,54 +41,60 @@ export function readLocalState(): LocalState {
   }
 }
 
-function writeLocalState(state: LocalState) {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+function writeLocalState(ledger: string, state: LocalState) {
+  window.localStorage.setItem(storageKey(ledger), JSON.stringify(state));
 }
 
-export function loadLocalEntries(): Entry[] {
-  const state = readLocalState();
+export function loadLocalEntries(ledger: string): Entry[] {
+  const state = readLocalState(ledger);
   if (!state.seeded && state.entries.length === 0) {
-    const seeded = { seeded: true, entries: sampleEntries() };
-    writeLocalState(seeded);
+    const seeded = { seeded: true, entries: sampleEntries(undefined, ledger) };
+    writeLocalState(ledger, seeded);
     return [...seeded.entries].sort(compareEntriesNewestFirst);
   }
   return [...state.entries].sort(compareEntriesNewestFirst);
 }
 
-export function saveLocalEntries(entries: Entry[]) {
-  writeLocalState({ seeded: true, entries });
+export function saveLocalEntries(ledger: string, entries: Entry[]) {
+  writeLocalState(ledger, { seeded: true, entries });
 }
 
-export function createLocalEntry(input: EntryInput): Entry {
-  const entries = loadLocalEntries();
+export function createLocalEntry(ledger: string, input: EntryInput): Entry {
+  const entries = loadLocalEntries(ledger);
   const entry: Entry = {
     id: crypto.randomUUID(),
     ...input,
     created_at: bangkokNowIso(),
   };
-  saveLocalEntries([entry, ...entries]);
+  saveLocalEntries(ledger, [entry, ...entries]);
   return entry;
 }
 
-export function updateLocalEntry(id: string, input: EntryInput): Entry {
-  const entries = loadLocalEntries();
+export function updateLocalEntry(ledger: string, id: string, input: EntryInput): Entry {
+  const entries = loadLocalEntries(ledger);
   const current = entries.find((entry) => entry.id === id);
   if (!current) throw new Error("ไม่พบรายการนี้");
   const next: Entry = { ...current, ...input, id: current.id, created_at: current.created_at };
-  saveLocalEntries(entries.map((entry) => (entry.id === id ? next : entry)));
+  saveLocalEntries(
+    ledger,
+    entries.map((entry) => (entry.id === id ? next : entry)),
+  );
   return next;
 }
 
-export function deleteLocalEntry(id: string) {
-  const entries = loadLocalEntries();
-  saveLocalEntries(entries.filter((entry) => entry.id !== id));
+export function deleteLocalEntry(ledger: string, id: string) {
+  const entries = loadLocalEntries(ledger);
+  saveLocalEntries(
+    ledger,
+    entries.filter((entry) => entry.id !== id),
+  );
 }
 
-export function localEntriesForImport(): Entry[] {
-  return loadLocalEntries().filter((entry) => !entry.id.startsWith("sample-"));
+export function localEntriesForImport(ledger: string): Entry[] {
+  return loadLocalEntries(ledger).filter((entry) => !entry.id.startsWith("sample-"));
 }
 
-export function clearImportedLocalEntries() {
-  const remaining = loadLocalEntries().filter((entry) => entry.id.startsWith("sample-"));
-  saveLocalEntries(remaining);
+export function clearImportedLocalEntries(ledger: string) {
+  const remaining = loadLocalEntries(ledger).filter((entry) => entry.id.startsWith("sample-"));
+  saveLocalEntries(ledger, remaining);
 }

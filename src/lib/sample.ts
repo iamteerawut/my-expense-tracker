@@ -15,7 +15,12 @@ function createdAt(date: string, time: string, fallback: string, now: string): s
   return stamped <= now ? stamped : `${date}T00:00:00+07:00`;
 }
 
-export function sampleEntries(today = bangkokToday()): Entry[] {
+export function sampleEntries(today = bangkokToday(), ledger = "me"): Entry[] {
+  if (ledger === "mom") return momSampleEntries(today);
+  return mySampleEntries(today);
+}
+
+function mySampleEntries(today: string): Entry[] {
   const salaryDate = `${today.slice(0, 8)}01`;
   const coffeeDate = shiftDate(today, -1);
   const freelanceDate = shiftDate(today, -3);
@@ -74,6 +79,41 @@ export function sampleEntries(today = bangkokToday()): Entry[] {
       type: "expense",
       amount: 8500,
       created_at: createdAt(salaryDate, "", "08:00", now),
+    },
+  ];
+}
+
+function momSampleEntries(today: string): Entry[] {
+  const pensionDate = `${today.slice(0, 8)}01`;
+  const marketDate = shiftDate(today, -1);
+  const now = bangkokNowIso();
+  return [
+    {
+      id: "sample-mom-pension",
+      date: pensionDate,
+      time: "10:00",
+      name: "เงินบำนาญ",
+      type: "income",
+      amount: 18000,
+      created_at: createdAt(pensionDate, "10:00", "10:00", now),
+    },
+    {
+      id: "sample-mom-market",
+      date: today,
+      time: "07:30",
+      name: "ตลาดเช้า",
+      type: "expense",
+      amount: 220,
+      created_at: createdAt(today, "07:30", "07:30", now),
+    },
+    {
+      id: "sample-mom-medicine",
+      date: marketDate,
+      time: "",
+      name: "ค่ายา",
+      type: "expense",
+      amount: 340,
+      created_at: createdAt(marketDate, "", "16:00", now),
     },
   ];
 }

@@ -1,4 +1,5 @@
 import { requirePerson } from "@/lib/auth";
+import { ledgerKeyFromRequest } from "@/lib/ledgers";
 import { buildWorkbook } from "@/lib/excel";
 import { isSheetConfigured, listSheetEntries, probeSheet, sheetErrorResponse } from "@/lib/sheets";
 import type { Entry } from "@/lib/types";
@@ -35,12 +36,13 @@ export async function POST(request: Request) {
     body = {};
   }
 
+  const ledgerKey = ledgerKeyFromRequest(request);
   let entries: Entry[] = [];
-  const sheetReady = isSheetConfigured() && !(await probeSheet());
+  const sheetReady = isSheetConfigured() && !(await probeSheet(ledgerKey));
 
   if (sheetReady) {
     try {
-      const all = await listSheetEntries();
+      const all = await listSheetEntries(ledgerKey);
       const ids = Array.isArray((body as { ids?: unknown }).ids)
         ? ((body as { ids: unknown[] }).ids.filter((id) => typeof id === "string") as string[])
         : null;

@@ -1,4 +1,5 @@
 import { json, requirePerson } from "@/lib/auth";
+import { ledgerKeyFromRequest } from "@/lib/ledgers";
 import {
   deleteSheetEntry,
   isSheetConfigured,
@@ -8,9 +9,9 @@ import {
 } from "@/lib/sheets";
 import { parseEntryId, parseEntryInput } from "@/lib/validate";
 
-async function sheetReady() {
+async function sheetReady(ledgerKey: string | null) {
   if (!isSheetConfigured()) return false;
-  const error = await probeSheet();
+  const error = await probeSheet(ledgerKey);
   return !error;
 }
 
@@ -21,7 +22,8 @@ export async function PATCH(
   const identity = await requirePerson(request);
   if (identity instanceof Response) return identity;
 
-  if (!(await sheetReady())) {
+  const ledgerKey = ledgerKeyFromRequest(request);
+  if (!(await sheetReady(ledgerKey))) {
     return json({ error: "ยังไม่ได้เชื่อม Google Sheet", mode: "local" }, 409);
   }
 
@@ -39,7 +41,7 @@ export async function PATCH(
   if (!parsed.ok) return json({ error: parsed.error }, 400);
 
   try {
-    const entry = await updateSheetEntry(id, parsed.value);
+    const entry = await updateSheetEntry(id, parsed.value, ledgerKey);
     return json({ entry });
   } catch (error) {
     const mapped = sheetErrorResponse(error);
@@ -54,7 +56,8 @@ export async function DELETE(
   const identity = await requirePerson(request);
   if (identity instanceof Response) return identity;
 
-  if (!(await sheetReady())) {
+  const ledgerKey = ledgerKeyFromRequest(request);
+  if (!(await sheetReady(ledgerKey))) {
     return json({ error: "ยังไม่ได้เชื่อม Google Sheet", mode: "local" }, 409);
   }
 
@@ -63,7 +66,7 @@ export async function DELETE(
   if (!id) return json({ error: "รหัสรายการไม่ถูกต้อง" }, 400);
 
   try {
-    await deleteSheetEntry(id);
+    await deleteSheetEntry(id, ledgerKey);
     return json({ ok: true });
   } catch (error) {
     const mapped = sheetErrorResponse(error);

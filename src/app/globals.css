@@ -1,21 +1,17 @@
 @import "tailwindcss";
 
 :root {
-  --paper: #f4efe6;
-  --card: #fffdf9;
-  --ink: #1f2a24;
-  --muted: #6d675e;
-  --line: #e4dccf;
-  --chip: #efe8dc;
-  --income: #0f7a4a;
-  --income-soft: #e5f4ec;
-  --expense: #b42318;
-  --expense-soft: #fdecea;
+  --bg: #f6f5f2;
+  --ink: #1c1b19;
+  --muted: #8b8680;
+  --line: #e4e0d8;
+  --income: #1f6a45;
+  --expense: #9c3b32;
 }
 
 html,
 body {
-  background: #e7e0d4;
+  background: var(--bg);
   color: var(--ink);
 }
 
@@ -31,4 +27,13 @@ button {
 
 button {
   cursor: pointer;
+}
+
+input,
+select {
+  color: inherit;
+}
+
+::placeholder {
+  color: #b3aea6;
 }
