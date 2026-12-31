@@ -3,8 +3,8 @@
 :root {
   --bg: #f6f5f2;
   --ink: #1c1b19;
-  --muted: #8b8680;
-  --line: #e4e0d8;
+  --muted: #6a655f;
+  --line: #c8c2b8;
   --income: #1f6a45;
   --expense: #9c3b32;
 }
@@ -35,5 +35,5 @@ select {
 }
 
 ::placeholder {
-  color: #b3aea6;
+  color: #736e68;
 }
