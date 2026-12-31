@@ -3,20 +3,45 @@
 import { useLedger } from "@/components/LedgerProvider";
 
 const STEPS = [
-  "สร้าง Google Sheet ของคุณ และอีกไฟล์ของคุณแม่ ถ้าต้องการแยกบัญชี",
+  "สร้าง Google Sheet ของแต่ละคนที่ต้องการแยกบัญชี",
   "คัดลอกรหัสชีตจาก URL ส่วนระหว่าง /d/ กับ /edit",
   "ที่ console.cloud.google.com เปิดใช้ Google Sheets API แล้วสร้างบัญชีบริการ",
   "ในบัญชีบริการ เปิดแท็บ Keys แล้วสร้างคีย์แบบ JSON",
   "แชร์ทุกชีตให้อีเมล client_email ของบัญชีบริการ และให้สิทธิ์ผู้แก้ไข",
   "บน Vercel หรือ Cloudflare ใส่ GOOGLE_SERVICE_ACCOUNT_JSON และ GOOGLE_SHEETS ในตัวแปรสภาพแวดล้อม",
-  "รีเฟรชแอป แล้วสลับชื่อด้านบนเพื่อดูแต่ละชีต",
+  "รีเฟรชแอป แล้วเลือกชีตจากรายการด้านบน",
 ];
 
 export default function SetupPage() {
-  const { status, mode } = useLedger();
+  const { status, mode, ledgers, ledger, setLedger } = useLedger();
 
   return (
     <div className="space-y-8">
+      <section>
+        <h2 className="text-lg font-medium">ชีต</h2>
+        <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
+          แต่ละไฟล์ Google Sheet เป็นบัญชีแยก เลือกไฟล์ที่ต้องการบันทึกได้จากรายการนี้
+        </p>
+        <ul className="mt-4">
+          {ledgers.map((item) => {
+            const active = item.key === ledger;
+            return (
+              <li key={item.key} className="border-t border-[var(--line)]">
+                <button
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setLedger(item.key)}
+                  className="flex h-12 w-full items-center justify-between text-left text-sm"
+                >
+                  <span>{item.label}</span>
+                  <span className="text-xs text-[var(--muted)]">{active ? "กำลังใช้" : "เลือก"}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
       <section>
         <h2 className="text-lg font-medium">เชื่อม Google Sheet</h2>
         <p className="mt-3 text-sm leading-7 text-[var(--muted)]">
@@ -48,6 +73,7 @@ export default function SetupPage() {
           ตัวอย่าง GOOGLE_SHEETS:{" "}
           {`[{"key":"me","label":"Teerawut","sheetId":"..."},{"key":"mom","label":"คุณแม่","sheetId":"..."}]`}
         </p>
+        <p className="mt-3">เพิ่มรายการใน JSON ได้เมื่อมีชีตมากกว่าสองไฟล์</p>
         <p className="mt-3">หัวตาราง: id, date, time, name, type, amount, created_at</p>
         <p className="mt-3">อย่าวางคีย์ในแชตหรือในโค้ด</p>
       </section>

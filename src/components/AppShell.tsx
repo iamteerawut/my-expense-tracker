@@ -8,12 +8,12 @@ import { useLedger } from "./LedgerProvider";
 const NAV = [
   { href: "/", label: "บันทึก" },
   { href: "/history", label: "ประวัติ" },
-  { href: "/setup", label: "ชีต" },
+  { href: "/setup", label: "ตั้งค่า" },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { status, mode, ledgers, ledger, setLedger } = useLedger();
+  const { status, ledgers, ledger } = useLedger();
   const current = ledgers.find((item) => item.key === ledger);
 
   return (
@@ -21,34 +21,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       <header className="sticky top-0 z-20 bg-[var(--bg)]/95 px-5 pb-4 pt-[max(1.1rem,env(safe-area-inset-top))] backdrop-blur">
         <div className="flex items-baseline justify-between gap-4">
           <h1 className="text-[1.35rem] font-medium tracking-tight">รายรับรายจ่าย</h1>
-          <p className="text-xs text-[var(--muted)]">
-            {mode === "sheet" ? "ชีต" : "ในเครื่อง"}
-          </p>
+          <Link href="/setup" className="text-sm text-[var(--muted)]">
+            {current?.label ?? "Teerawut"}
+          </Link>
         </div>
-        {ledgers.length > 1 ? (
-          <div className="mt-4 flex gap-5 border-b border-[var(--line)]">
-            {ledgers.map((item) => {
-              const active = item.key === ledger;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setLedger(item.key)}
-                  className={`-mb-px border-b pb-2 text-sm ${
-                    active
-                      ? "border-[var(--ink)] text-[var(--ink)]"
-                      : "border-transparent text-[var(--muted)]"
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <p className="mt-2 text-sm text-[var(--muted)]">{current?.label ?? "Teerawut"}</p>
-        )}
         {status?.sheetError ? (
           <p className="mt-3 text-sm leading-6 text-[var(--expense)]">
             {status.sheetError} ใช้ข้อมูลในเครื่องไปก่อน

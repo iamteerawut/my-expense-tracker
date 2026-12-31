@@ -63,15 +63,13 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel }: Props) {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
-      <div className="flex gap-6 border-b border-[var(--line)]">
+      <div className="inline-flex border border-[var(--line)]" role="group" aria-label="ประเภทรายการ">
         <button
           type="button"
           aria-pressed={type === "expense"}
           onClick={() => setType("expense")}
-          className={`-mb-px border-b pb-2 text-sm ${
-            type === "expense"
-              ? "border-[var(--ink)] text-[var(--ink)]"
-              : "border-transparent text-[var(--muted)]"
+          className={`h-8 px-3 text-xs ${
+            type === "expense" ? "bg-[var(--ink)] text-[var(--bg)]" : "text-[var(--muted)]"
           }`}
         >
           รายจ่าย
@@ -80,10 +78,8 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel }: Props) {
           type="button"
           aria-pressed={type === "income"}
           onClick={() => setType("income")}
-          className={`-mb-px border-b pb-2 text-sm ${
-            type === "income"
-              ? "border-[var(--ink)] text-[var(--ink)]"
-              : "border-transparent text-[var(--muted)]"
+          className={`h-8 px-3 text-xs ${
+            type === "income" ? "bg-[var(--ink)] text-[var(--bg)]" : "text-[var(--muted)]"
           }`}
         >
           รายรับ
