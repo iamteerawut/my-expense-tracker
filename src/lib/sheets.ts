@@ -1,3 +1,4 @@
+import { findEntryRow } from "./sheet-locate";
 import { JWT } from "google-auth-library";
 import { bangkokNowIso } from "./bangkok";
 import { resolveCatalogLedger } from "./ledger-catalog";
@@ -19,6 +20,7 @@ const RETRY_STATUSES = new Set([429, 500, 502, 503, 504]);
 
 let authClient: JWT | null = null;
 let authEmail = "";
+const confirmedHeaders = new Map<string, number>();
 const titleCache = new Map<string, { title: string; sheetId: number; at: number }>();
 let catalogHostId: string | null = null;
 let storedLedgersCache: {
@@ -44,7 +46,6 @@ type SheetTable = {
   sheetNumericId: number;
   rows: SheetRow[];
   skipped: SkippedRow[];
-  idColumn: number;
 };
 
 export class SheetError extends Error {
@@ -333,19 +334,16 @@ async function readTable(config: SheetConfig, tab: string): Promise<SheetTable> 
   const values = data.values ?? [];
 
   if (values.length === 0) {
+    confirmedHeaders.delete(JSON.stringify([config.sheetId, sheet.title]));
     return {
       title: sheet.title,
       sheetNumericId: sheet.sheetId,
       rows: [],
       skipped: [],
-      idColumn: 0,
     };
   }
 
-  const index = matchSheetHeaders(values[0] ?? []);
-  if (!index) {
-    throw new SheetError("หัวตารางในชีตไม่ตรงกับที่แอปใช้", 502);
-  }
+  const index = confirmHeaders(config, sheet.title, values[0] ?? []);
 
   const rows: SheetRow[] = [];
   const skipped: SkippedRow[] = [];
@@ -361,21 +359,35 @@ async function readTable(config: SheetConfig, tab: string): Promise<SheetTable> 
     sheetNumericId: sheet.sheetId,
     rows,
     skipped,
-    idColumn: index.id,
   };
 }
 
-async function ensureHeaders(config: SheetConfig, title: string) {
-  const range = encodeURIComponent(`${quoteSheetTitle(title)}!A1:G1`);
-  const data = (await sheetsFetch(config, `/values/${range}`)) as { values?: unknown[][] };
-  const header = data.values?.[0] ?? [];
-  if (header.length === 0) {
-    await writeHeaders(config, title);
-    return;
-  }
-  if (!matchSheetHeaders(header)) {
+function confirmHeaders(config: SheetConfig, title: string, header: unknown[]) {
+  const key = JSON.stringify([config.sheetId, title]);
+  const index = matchSheetHeaders(header);
+  if (!index) {
+    confirmedHeaders.delete(key);
     throw new SheetError("หัวตารางในชีตไม่ตรงกับที่แอปใช้", 502);
   }
+  confirmedHeaders.set(key, Date.now());
+  return index;
+}
+
+async function readRange(config: SheetConfig, title: string, cells: string) {
+  const range = encodeURIComponent(`${quoteSheetTitle(title)}!${cells}`);
+  const data = (await sheetsFetch(config, `/values/${range}`)) as { values?: unknown[][] };
+  return data.values ?? [];
+}
+
+async function ensureHeaders(config: SheetConfig, title: string) {
+  const [header = []] = await readRange(config, title, "A1:G1");
+  if (header.length === 0) {
+    confirmedHeaders.delete(JSON.stringify([config.sheetId, title]));
+    await writeHeaders(config, title);
+    confirmHeaders(config, title, [...SHEET_HEADERS]);
+    return;
+  }
+  confirmHeaders(config, title, header);
 }
 
 async function writeHeaders(config: SheetConfig, title: string) {
@@ -402,16 +414,25 @@ async function locateEntry(
   config: SheetConfig,
   tab: string,
   id: string,
-): Promise<{ table: SheetTable; found: SheetRow }> {
-  const table = await readTable(config, tab);
-  const found = table.rows.find((row) => row.entry.id === id);
-  if (!found) throw new SheetError("ไม่พบรายการนี้", 404);
+): Promise<{ table: Pick<SheetTable, "title" | "sheetNumericId">; found: SheetRow }> {
+  const { title, sheetId } = await dataSheetTitle(config, tab);
+  const [header] = await readRange(config, title, "A1:G1");
+  if (!header?.length) {
+    confirmedHeaders.delete(JSON.stringify([config.sheetId, title]));
+    throw new SheetError("ไม่พบรายการนี้", 404);
+  }
+  const index = confirmHeaders(config, title, header);
+  const column = String.fromCharCode(65 + index.id);
+  const ids = await readRange(config, title, `${column}2:${column}`);
+  const rowNumber = findEntryRow(ids, id);
+  if (!rowNumber) throw new SheetError("ไม่พบรายการนี้", 404);
 
-  const column = String.fromCharCode(65 + table.idColumn);
-  const range = encodeURIComponent(`${quoteSheetTitle(table.title)}!${column}${found.rowNumber}`);
-  const data = (await sheetsFetch(config, `/values/${range}`)) as { values?: unknown[][] };
-  const currentId = parseEntryId(String(data.values?.[0]?.[0] ?? "").trim());
-  if (currentId === id) return { table, found };
+  const [row = []] = await readRange(config, title, `A${rowNumber}:G${rowNumber}`);
+  if (parseEntryId(cell(row, index.id)) === id) {
+    const entry = parseRow(row, index);
+    if (!entry) throw new SheetError("ไม่พบรายการนี้", 404);
+    return { table: { title, sheetNumericId: sheetId }, found: { rowNumber, entry } };
+  }
 
   const refreshed = await readTable(config, tab);
   const moved = refreshed.rows.find((row) => row.entry.id === id);
@@ -436,7 +457,10 @@ export async function createSheetEntry(
 ): Promise<Entry> {
   const { config, tab } = await readConfig(ledgerKey);
   const sheet = await dataSheetTitle(config, tab);
-  await ensureHeaders(config, sheet.title);
+  const confirmedAt = confirmedHeaders.get(JSON.stringify([config.sheetId, sheet.title]));
+  if (!confirmedAt || Date.now() - confirmedAt >= 60_000) {
+    await ensureHeaders(config, sheet.title);
+  }
   const entry: Entry = {
     id: crypto.randomUUID(),
     ...input,
@@ -684,14 +708,17 @@ async function scanCatalog(): Promise<StoredLedger[]> {
   const probe = { sheetId: "registry", ...credentials };
   const spreadsheetIds = await listDriveSpreadsheets(probe);
   const hosts: { sheetId: string; ledgers: StoredLedger[] }[] = [];
-  for (const sheetId of spreadsheetIds) {
-    try {
-      const rows = await readCatalog({ sheetId, ...credentials });
-      if (!rows) continue;
-      hosts.push({ sheetId, ledgers: rows });
-    } catch {
-      // Skip spreadsheets the service account can list but cannot read.
-    }
+  for (let i = 0; i < spreadsheetIds.length; i += 4) {
+    const batch = await Promise.all(spreadsheetIds.slice(i, i + 4).map(async (sheetId) => {
+      try {
+        const ledgers = await readCatalog({ sheetId, ...credentials });
+        return ledgers ? { sheetId, ledgers } : null;
+      } catch {
+        // Skip spreadsheets the service account can list but cannot read.
+        return null;
+      }
+    }));
+    for (const host of batch) if (host) hosts.push(host);
   }
   if (hosts.length === 0) {
     catalogHostId = null;

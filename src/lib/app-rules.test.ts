@@ -1,3 +1,4 @@
+import { findEntryRow } from "./sheet-locate";
 import { describe, expect, it } from "vitest";
 import { isValidDate, parseAmountCell, parseEntryInput } from "./validate";
 import { parseAmount } from "./money";
@@ -67,5 +68,17 @@ describe("header matching", () => {
 
   it("rejects a header row that is missing a required column", () => {
     expect(matchSheetHeaders(["id", "date", "name", "type", "amount"])).toBeNull();
+  });
+});
+
+describe("entry ID column", () => {
+  it("counts the header and blank rows and trims IDs", () => {
+    expect(findEntryRow([["entry001"], [], [" entry002 "]], "entry002")).toBe(4);
+    expect(findEntryRow([[12345678]], "12345678")).toBe(2);
+  });
+
+  it("returns null for missing entries", () => {
+    expect(findEntryRow([], "entry001")).toBeNull();
+    expect(findEntryRow([["entry002"]], "entry001")).toBeNull();
   });
 });

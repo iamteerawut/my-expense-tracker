@@ -53,6 +53,9 @@ export function Dialog({ labelledBy, onClose, children, align = "center" }: Prop
 
   return (
     <div
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
       className={`fixed inset-0 z-30 flex justify-center bg-black/30 p-4 ${
         align === "end" ? "items-end sm:items-center" : "items-center"
       }`}

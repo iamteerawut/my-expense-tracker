@@ -15,3 +15,13 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Team roles
+
+Grok is the project manager. Codex is the developer.
+
+- Grok plans and reviews. Grok does not write application code for an approved task.
+- Codex implements the approved plan. Codex does not commit unless asked.
+- Run them together with `npm run team -- "task"`.
+- Keep this app Thai, baht, and Asia/Bangkok. Do not put secrets in chat or code.
+

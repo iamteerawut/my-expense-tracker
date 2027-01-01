@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useRef, useState, type FormEvent } from "react";
-import { bangkokToday, formatThaiDate } from "@/lib/bangkok";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { bangkokToday } from "@/lib/bangkok";
 import { parseAmount } from "@/lib/money";
 import type { Entry, EntryInput, EntryType } from "@/lib/types";
 
@@ -14,18 +14,24 @@ type Props = {
 };
 
 export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled = false }: Props) {
-  const today = useMemo(() => bangkokToday(), []);
   const amountRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(initial?.name ?? "");
   const [amount, setAmount] = useState(initial ? String(initial.amount) : "");
   const [type, setType] = useState<EntryType>(initial?.type ?? "expense");
-  const [date, setDate] = useState(initial?.date ?? today);
+  const [date, setDate] = useState(() => initial?.date ?? bangkokToday());
   const [time, setTime] = useState(initial?.time ?? "");
   const [showTime, setShowTime] = useState(Boolean(initial?.time));
   const [showDate, setShowDate] = useState(Boolean(initial));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (!saved) return;
+    amountRef.current?.focus();
+    const timer = window.setTimeout(() => setSaved(false), 2500);
+    return () => window.clearTimeout(timer);
+  }, [saved]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -40,14 +46,14 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
       setError("กรุณาใส่จำนวนเงินให้ถูกต้อง");
       return;
     }
-    if (disabled) return;
+    if (busy || disabled) return;
     setBusy(true);
     try {
       await onSubmit({
         name: name.trim(),
         amount: parsedAmount,
         type,
-        date,
+        date: showDate ? date : bangkokToday(),
         time: showTime ? time : "",
       });
       if (!initial) {
@@ -58,7 +64,6 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
         setShowDate(false);
         setDate(bangkokToday());
         setSaved(true);
-        amountRef.current?.focus();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ");
@@ -68,12 +73,13 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
+    <form onSubmit={handleSubmit} onChange={() => setSaved(false)} className="space-y-5">
       <div className="inline-flex border border-[var(--line)]" role="group" aria-label="ประเภทรายการ">
         <button
+          disabled={busy || disabled}
           type="button"
           aria-pressed={type === "expense"}
-          onClick={() => setType("expense")}
+          onClick={() => { setSaved(false); setType("expense"); }}
           className={`h-8 px-3 text-xs ${
             type === "expense" ? "bg-[var(--ink)] text-[var(--bg)]" : "text-[var(--muted)]"
           }`}
@@ -81,9 +87,10 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
           รายจ่าย
         </button>
         <button
+          disabled={busy || disabled}
           type="button"
           aria-pressed={type === "income"}
-          onClick={() => setType("income")}
+          onClick={() => { setSaved(false); setType("income"); }}
           className={`h-8 px-3 text-xs ${
             type === "income" ? "bg-[var(--ink)] text-[var(--bg)]" : "text-[var(--muted)]"
           }`}
@@ -97,6 +104,7 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
         <div className="flex items-end gap-2 border-b border-[var(--line)] pb-2">
           <span className="pb-1 text-2xl text-[var(--muted)]">฿</span>
           <input
+            disabled={busy || disabled}
             ref={amountRef}
             inputMode="decimal"
             autoComplete="off"
@@ -112,6 +120,7 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
       <label className="block">
         <span className="mb-2 block text-xs tracking-wide text-[var(--muted)]">ชื่อรายการ</span>
         <input
+          disabled={busy || disabled}
           value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder="เช่น ข้าวกลางวัน"
@@ -125,6 +134,7 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
           <label className="flex min-w-0 flex-1 items-center gap-3">
             <span className="shrink-0 text-[var(--muted)]">วันที่</span>
             <input
+              disabled={busy || disabled}
               type="date"
               value={date}
               onChange={(event) => setDate(event.target.value)}
@@ -132,20 +142,21 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
             />
           </label>
         ) : (
-          <button type="button" onClick={() => setShowDate(true)} className="text-left">
-            {date === today ? "วันนี้" : formatThaiDate(date)}
+          <button disabled={busy || disabled} type="button" onClick={() => { setDate(bangkokToday()); setShowDate(true); }} className="text-left">
+            วันนี้
             <span className="text-[var(--muted)]"> · เปลี่ยนวันที่</span>
           </button>
         )}
         {showTime ? (
           <input
+            disabled={busy || disabled}
             type="time"
             value={time}
             onChange={(event) => setTime(event.target.value)}
             className="bg-transparent text-right outline-none"
           />
         ) : (
-          <button type="button" onClick={() => setShowTime(true)} className="text-[var(--muted)]">
+          <button disabled={busy || disabled} type="button" onClick={() => setShowTime(true)} className="text-[var(--muted)]">
             เพิ่มเวลา
           </button>
         )}
@@ -156,7 +167,7 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
 
       <div className="flex items-center gap-4 pt-1">
         {onCancel ? (
-          <button type="button" onClick={onCancel} className="text-sm text-[var(--muted)]">
+          <button disabled={busy || disabled} type="button" onClick={onCancel} className="text-sm text-[var(--muted)]">
             ยกเลิก
           </button>
         ) : null}

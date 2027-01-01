@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import Link from "next/link";
 import { EntryForm } from "@/components/EntryForm";
 import { useLedger } from "@/components/LedgerProvider";
@@ -17,7 +17,7 @@ export default function HomePage() {
     error,
     entries,
     skipped,
-    ledger,
+    loadingEntries,
     loadEntries,
     ledgers,
     status,
@@ -29,10 +29,9 @@ export default function HomePage() {
   );
   const summary = totals(todayEntries);
 
-  useEffect(() => {
-    if (!ready || switching) return;
-    void loadEntries();
-  }, [ready, switching, ledger, loadEntries, status]);
+  const loading = !entriesReady || switching;
+  const loadFailed = error && !loadingEntries && !switching;
+  const placeholder = loadFailed ? "—" : "กำลังโหลด...";
 
   if (!ready) {
     return <p className="text-sm text-[var(--muted)]">กำลังโหลด...</p>;
@@ -75,9 +74,9 @@ export default function HomePage() {
       {error ? <p className="text-sm text-[var(--expense)]">{error}</p> : null}
 
       <section className="grid grid-cols-3 gap-3 border-b border-[var(--line)] pb-4">
-        <Summary label="รายรับวันนี้" value={formatBaht(summary.income)} tone="income" />
-        <Summary label="รายจ่ายวันนี้" value={formatBaht(summary.expense)} tone="expense" />
-        <Summary label="คงเหลือวันนี้" value={formatBaht(summary.balance)} tone="balance" />
+        <Summary label="รายรับวันนี้" value={loading ? placeholder : formatBaht(summary.income)} tone="income" />
+        <Summary label="รายจ่ายวันนี้" value={loading ? placeholder : formatBaht(summary.expense)} tone="expense" />
+        <Summary label="คงเหลือวันนี้" value={loading ? placeholder : formatBaht(summary.balance)} tone="balance" />
       </section>
 
       {skipped.length > 0 ? (
@@ -93,8 +92,16 @@ export default function HomePage() {
             <p className="text-xs text-[var(--muted)]">{todayEntries.length} รายการ</p>
           ) : null}
         </div>
+        <button
+          type="button"
+          onClick={() => void loadEntries()}
+          disabled={loadingEntries || switching}
+          className="py-2 text-sm underline underline-offset-4 disabled:opacity-50"
+        >
+          โหลดรายการอีกครั้ง
+        </button>
         <ul className="mt-3">
-          {!entriesReady || switching ? (
+          {loading && !loadFailed ? (
             <li className="py-6 text-sm text-[var(--muted)]">กำลังโหลด...</li>
           ) : null}
           {entriesReady && !switching && todayEntries.length === 0 ? (

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Dialog } from "@/components/Dialog";
 import { EntryForm } from "@/components/EntryForm";
@@ -19,7 +19,7 @@ export default function HistoryPage() {
     entries,
     skipped,
     error,
-    ledger,
+    loadingEntries,
     ledgers,
     status,
     loadEntries,
@@ -35,10 +35,9 @@ export default function HistoryPage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!ready || switching) return;
-    void loadEntries();
-  }, [ready, switching, ledger, loadEntries, status]);
+  const loading = !entriesReady || switching;
+  const loadFailed = error && !loadingEntries && !switching;
+  const placeholder = loadFailed ? "—" : "กำลังโหลด...";
 
   const months = useMemo(() => monthOptions(entries, currentMonth), [entries, currentMonth]);
   const filtered = useMemo(
@@ -82,14 +81,14 @@ export default function HistoryPage() {
     );
   }
 
-  const showList = entriesReady && !switching;
+  const showList = !loading;
 
   return (
     <div className="space-y-8">
       <section className="grid grid-cols-3 gap-3 border-b border-[var(--line)] pb-4">
-        <Summary label="รายรับ" value={formatBaht(summary.income)} tone="income" />
-        <Summary label="รายจ่าย" value={formatBaht(summary.expense)} tone="expense" />
-        <Summary label="คงเหลือ" value={formatBaht(summary.balance)} tone="balance" />
+        <Summary label="รายรับ" value={loading ? placeholder : formatBaht(summary.income)} tone="income" />
+        <Summary label="รายจ่าย" value={loading ? placeholder : formatBaht(summary.expense)} tone="expense" />
+        <Summary label="คงเหลือ" value={loading ? placeholder : formatBaht(summary.balance)} tone="balance" />
       </section>
 
       <section className="border border-[var(--line)] px-4 py-4">
@@ -142,8 +141,16 @@ export default function HistoryPage() {
             <p className="text-xs text-[var(--muted)]">{filtered.length} รายการ</p>
           ) : null}
         </div>
+        <button
+          type="button"
+          onClick={() => void loadEntries()}
+          disabled={loadingEntries || switching}
+          className="py-2 text-sm underline underline-offset-4 disabled:opacity-50"
+        >
+          โหลดรายการอีกครั้ง
+        </button>
         <ul className="mt-3">
-          {!showList ? (
+          {loading && !loadFailed ? (
             <li className="py-8 text-sm text-[var(--muted)]">กำลังโหลด...</li>
           ) : null}
           {showList && filtered.length === 0 ? (
