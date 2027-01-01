@@ -1,5 +1,5 @@
 import { json, requirePerson } from "@/lib/auth";
-import { catalogLedgers, resolveCatalogLedger } from "@/lib/ledger-catalog";
+import { catalogLedgers } from "@/lib/ledger-catalog";
 import { ledgerKeyFromRequest } from "@/lib/ledgers";
 import {
   isSheetConfigured,
@@ -25,20 +25,8 @@ export async function GET(request: Request) {
   }
 
   const requested = ledgerKeyFromRequest(request)?.trim().toLowerCase() ?? "";
-  let selected = "";
-  if (configured && !sheetError) {
-    if (requested) {
-      const match = await resolveCatalogLedger(requested).catch(() => null);
-      if (match) {
-        selected = match.key;
-      } else if (ledgers.length > 0) {
-        sheetError = "ชีตนี้ใช้ไม่ได้แล้ว";
-        selected = requested;
-      }
-    } else {
-      selected = ledgers[0]?.key ?? "";
-    }
-  }
+  // The saved selection is a preference only. Writes still require an exact match.
+  const selected = ledgers.find(({ key }) => key === requested)?.key ?? ledgers[0]?.key ?? "";
 
   if (configured && !sheetError && selected) {
     sheetError = await probeSheet(selected);

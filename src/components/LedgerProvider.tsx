@@ -138,25 +138,19 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
       const nextStatus = (await response.json()) as StatusResponse;
       if (request !== statusRequest.current) return;
       const available = nextStatus.ledgers ?? [];
-      const requestedMissing =
-        Boolean(ledgerKey) &&
-        nextStatus.configured &&
-        available.length > 0 &&
-        !available.some((item) => item.key === ledgerKey);
-      const selected = requestedMissing
-        ? ledgerKey
-        : available.some((item) => item.key === ledgerKey)
-          ? ledgerKey
-          : nextStatus.ledger || available[0]?.key || "";
+      const selected = nextStatus.ledger;
       const changed = selected !== ledgerRef.current;
       const availableLedger = nextStatus.configured && !nextStatus.sheetError &&
         available.some((item) => item.key === selected);
       if (changed || !availableLedger) resetEntries();
       setLedgerState(selected);
       ledgerRef.current = selected;
-      if (selected && !requestedMissing) writeActiveLedger(selected);
+      if (selected) writeActiveLedger(selected);
+      else if (nextStatus.configured && !nextStatus.sheetError) {
+        window.localStorage.removeItem(ACTIVE_LEDGER_KEY);
+      }
       setStatus(nextStatus);
-      setError(requestedMissing ? nextStatus.sheetError || "ชีตนี้ใช้ไม่ได้แล้ว" : nextStatus.sheetError);
+      setError(nextStatus.sheetError);
       if (availableLedger && (reload || changed)) void fetchEntries(selected);
     } catch (err) {
       if (request === statusRequest.current) {
