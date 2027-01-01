@@ -13,6 +13,15 @@ type Props = {
   disabled?: boolean;
 };
 
+function ClockIcon() {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
 export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled = false }: Props) {
   const amountRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(initial?.name ?? "");
@@ -129,9 +138,9 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
         />
       </label>
 
-      <div className="flex items-center justify-between gap-4 border-b border-[var(--line)] pb-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3 text-sm">
         {showDate ? (
-          <label className="flex min-w-0 flex-1 items-center gap-3">
+          <label className="flex min-w-0 flex-auto basis-40 items-center gap-3">
             <span className="shrink-0 text-[var(--muted)]">วันที่</span>
             <input
               disabled={busy || disabled}
@@ -148,15 +157,41 @@ export function EntryForm({ initial, submitLabel, onSubmit, onCancel, disabled =
           </button>
         )}
         {showTime ? (
-          <input
-            disabled={busy || disabled}
-            type="time"
-            value={time}
-            onChange={(event) => setTime(event.target.value)}
-            className="bg-transparent text-right outline-none"
-          />
+          <div className="ml-auto inline-flex items-center rounded-full bg-[var(--line)]/35 pl-3 focus-within:ring-2 focus-within:ring-[var(--muted)]">
+            <label className="flex items-center gap-2">
+              <ClockIcon />
+              <input
+                autoFocus={!initial?.time}
+                aria-label="เวลารายการ"
+                disabled={busy || disabled}
+                type="time"
+                value={time}
+                onChange={(event) => setTime(event.target.value)}
+                className="h-10 bg-transparent tabular-nums outline-none"
+              />
+            </label>
+            <button
+              type="button"
+              aria-label="ลบเวลา"
+              disabled={busy || disabled}
+              onClick={() => {
+                setTime("");
+                setShowTime(false);
+                setSaved(false);
+              }}
+              className="grid size-10 place-items-center rounded-full hover:bg-[var(--line)]/50"
+            >
+              <span aria-hidden="true" className="text-xl leading-none">×</span>
+            </button>
+          </div>
         ) : (
-          <button disabled={busy || disabled} type="button" onClick={() => setShowTime(true)} className="text-[var(--muted)]">
+          <button
+            disabled={busy || disabled}
+            type="button"
+            onClick={() => { setSaved(false); setShowTime(true); }}
+            className="ml-auto inline-flex h-10 items-center gap-2 rounded-full bg-[var(--line)]/35 px-3 text-[var(--ink)] hover:bg-[var(--line)]/60"
+          >
+            <ClockIcon />
             เพิ่มเวลา
           </button>
         )}
