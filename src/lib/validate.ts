@@ -16,7 +16,7 @@ export function normalizeType(value: unknown): EntryType | null {
   return null;
 }
 
-function isValidDate(value: string): boolean {
+export function isValidDate(value: string): boolean {
   if (!DATE_RE.test(value)) return false;
   const [year, month, day] = value.split("-").map(Number);
   const utc = new Date(Date.UTC(year, month - 1, day));

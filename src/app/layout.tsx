@@ -14,6 +14,12 @@ const thai = Noto_Sans_Thai({
 export const metadata: Metadata = {
   title: "บันทึกรายรับรายจ่าย",
   description: "บันทึกรายรับรายจ่ายส่วนตัว สกุลเงินบาท",
+  applicationName: "รายรับรายจ่าย",
+  appleWebApp: {
+    capable: true,
+    title: "รายรับรายจ่าย",
+    statusBarStyle: "default",
+  },
 };
 
 export const viewport: Viewport = {

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { Dialog } from "@/components/Dialog";
 import { EntryForm } from "@/components/EntryForm";
 import { useLedger } from "@/components/LedgerProvider";
 import { bangkokMonth, formatThaiDate, formatThaiMonth, monthOptions } from "@/lib/bangkok";
@@ -13,9 +14,14 @@ export default function HistoryPage() {
   const {
     ready,
     entriesReady,
+    switching,
     canRecord,
     entries,
+    skipped,
+    error,
     ledger,
+    ledgers,
+    status,
     loadEntries,
     editEntry,
     removeEntry,
@@ -30,9 +36,9 @@ export default function HistoryPage() {
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || switching) return;
     void loadEntries();
-  }, [ready, ledger, loadEntries]);
+  }, [ready, switching, ledger, loadEntries, status]);
 
   const months = useMemo(() => monthOptions(entries, currentMonth), [entries, currentMonth]);
   const filtered = useMemo(
@@ -48,8 +54,8 @@ export default function HistoryPage() {
     try {
       await removeEntry(pendingDelete.id);
       setPendingDelete(null);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "ลบไม่สำเร็จ");
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "ลบไม่สำเร็จ");
     } finally {
       setBusy(false);
     }
@@ -60,18 +66,23 @@ export default function HistoryPage() {
   }
 
   if (!canRecord) {
+    const missingSheet = Boolean(status?.sheetError) && ledgers.length > 0;
     return (
       <div className="space-y-5">
-        <p className="text-sm leading-6 text-[var(--muted)]">เพิ่มชีตก่อน จึงจะดูและบันทึกรายการได้</p>
+        <p className="text-sm leading-6 text-[var(--muted)]">
+          {missingSheet ? "เลือกชีตอื่นจากหน้าตั้งค่า" : "เพิ่มชีตก่อน จึงจะดูและบันทึกรายการได้"}
+        </p>
         <Link
-          href="/setup/add"
+          href={missingSheet ? "/setup" : "/setup/add"}
           className="flex h-12 w-full items-center justify-center bg-[var(--ink)] text-sm font-medium text-[var(--bg)]"
         >
-          เพิ่มชีต
+          {missingSheet ? "ไปที่ตั้งค่า" : "เพิ่มชีต"}
         </Link>
       </div>
     );
   }
+
+  const showList = entriesReady && !switching;
 
   return (
     <div className="space-y-8">
@@ -116,115 +127,115 @@ export default function HistoryPage() {
         </div>
       </section>
 
+      {error ? <p className="text-sm text-[var(--expense)]">{error}</p> : null}
       {message ? <p className="text-sm text-[var(--muted)]">{message}</p> : null}
+      {skipped.length > 0 ? (
+        <p className="text-sm leading-6 text-[var(--expense)]">
+          มี {skipped.length} แถวในชีตที่แอปอ่านไม่ได้ เช่น แถว {skipped[0]?.row} ({skipped[0]?.reason})
+        </p>
+      ) : null}
 
       <section>
         <div className="flex items-baseline justify-between gap-4">
           <h2 className="text-sm font-medium">รายการ</h2>
-          {entriesReady ? (
+          {showList ? (
             <p className="text-xs text-[var(--muted)]">{filtered.length} รายการ</p>
           ) : null}
         </div>
         <ul className="mt-3">
-          {!entriesReady ? <li className="py-8 text-sm text-[var(--muted)]">กำลังโหลด...</li> : null}
-          {entriesReady && filtered.length === 0 ? (
+          {!showList ? (
+            <li className="py-8 text-sm text-[var(--muted)]">กำลังโหลด...</li>
+          ) : null}
+          {showList && filtered.length === 0 ? (
             <li className="border-t border-[var(--line)] py-8 text-sm text-[var(--muted)]">
               ไม่พบรายการในช่วงนี้
             </li>
           ) : null}
-          {filtered.map((entry) => (
-            <li key={entry.id} className="border-t border-[var(--line)] py-3">
-              <div className="flex items-baseline justify-between gap-4">
-                <p className="min-w-0">{entry.name}</p>
-                <p
-                  className={`shrink-0 tabular-nums ${
-                    entry.type === "income" ? "text-[var(--income)]" : "text-[var(--expense)]"
-                  }`}
-                >
-                  {entry.type === "income" ? "+" : "−"}
-                  {formatBaht(entry.amount)}
-                </p>
-              </div>
-              <div className="mt-1 flex items-center justify-between gap-3">
-                <p className="min-w-0 text-xs text-[var(--muted)]">
-                  {formatThaiDate(entry.date)}
-                  {entry.time ? ` · ${entry.time}` : ""}
-                  {" · "}
-                  {entry.type === "income" ? "รายรับ" : "รายจ่าย"}
-                </p>
-                <div className="flex shrink-0 gap-4 text-sm">
-                  <button type="button" onClick={() => setEditing(entry)} className="text-[var(--muted)]">
-                    แก้ไข
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingDelete(entry)}
-                    className="text-[var(--expense)]"
-                  >
-                    ลบ
-                  </button>
-                </div>
-              </div>
-            </li>
-          ))}
+          {showList
+            ? filtered.map((entry) => (
+                <li key={entry.id} className="border-t border-[var(--line)] py-3">
+                  <div className="flex items-baseline justify-between gap-4">
+                    <p className="min-w-0">{entry.name}</p>
+                    <p
+                      className={`shrink-0 tabular-nums ${
+                        entry.type === "income" ? "text-[var(--income)]" : "text-[var(--expense)]"
+                      }`}
+                    >
+                      {entry.type === "income" ? "+" : "−"}
+                      {formatBaht(entry.amount)}
+                    </p>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-3">
+                    <p className="min-w-0 text-xs text-[var(--muted)]">
+                      {formatThaiDate(entry.date)}
+                      {entry.time ? ` · ${entry.time}` : ""}
+                      {" · "}
+                      {entry.type === "income" ? "รายรับ" : "รายจ่าย"}
+                    </p>
+                    <div className="flex shrink-0 gap-4 text-sm">
+                      <button
+                        type="button"
+                        onClick={() => setEditing(entry)}
+                        className="text-[var(--muted)]"
+                      >
+                        แก้ไข
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingDelete(entry)}
+                        className="text-[var(--expense)]"
+                      >
+                        ลบ
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              ))
+            : null}
         </ul>
       </section>
 
       {editing ? (
-        <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/30 p-4 sm:items-center">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-entry-title"
-            className="flex max-h-[min(92dvh,720px)] w-full max-w-md flex-col bg-[var(--bg)] p-5"
-          >
-            <h2 id="edit-entry-title" className="mb-5 shrink-0 text-lg font-medium">
-              แก้ไขรายการ
-            </h2>
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <EntryForm
-                initial={editing}
-                submitLabel="บันทึก"
-                onCancel={() => setEditing(null)}
-                onSubmit={async (input) => {
-                  await editEntry(editing.id, input);
-                  setEditing(null);
-                }}
-              />
-            </div>
+        <Dialog labelledBy="edit-entry-title" onClose={() => setEditing(null)} align="end">
+          <h2 id="edit-entry-title" className="mb-5 shrink-0 text-lg font-medium">
+            แก้ไขรายการ
+          </h2>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <EntryForm
+              initial={editing}
+              submitLabel="บันทึก"
+              onCancel={() => setEditing(null)}
+              onSubmit={async (input) => {
+                await editEntry(editing.id, input);
+                setEditing(null);
+              }}
+            />
           </div>
-        </div>
+        </Dialog>
       ) : null}
 
       {pendingDelete ? (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/30 p-5">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-entry-title"
-            className="w-full max-w-sm bg-[var(--bg)] p-5"
-          >
-            <h2 id="delete-entry-title" className="text-lg font-medium">
-              ลบรายการนี้?
-            </h2>
-            <p className="mt-2 text-sm text-[var(--muted)]">
-              {pendingDelete.name} · {formatBaht(pendingDelete.amount)}
-            </p>
-            <div className="mt-6 flex justify-end gap-5 text-sm">
-              <button type="button" onClick={() => setPendingDelete(null)} className="text-[var(--muted)]">
-                ยกเลิก
-              </button>
-              <button
-                type="button"
-                onClick={() => void confirmDelete()}
-                disabled={busy}
-                className="text-[var(--expense)]"
-              >
-                ลบ
-              </button>
-            </div>
+        <Dialog labelledBy="delete-entry-title" onClose={() => setPendingDelete(null)}>
+          <h2 id="delete-entry-title" className="text-lg font-medium">
+            ลบรายการนี้?
+          </h2>
+          <p className="mt-2 text-sm text-[var(--muted)]">
+            {pendingDelete.name} · {formatBaht(pendingDelete.amount)}
+          </p>
+          <div className="mt-6 flex justify-end gap-5 text-sm">
+            <button type="button" onClick={() => setPendingDelete(null)} className="text-[var(--muted)]">
+              ยกเลิก
+            </button>
+            <button
+              type="button"
+              onClick={() => void confirmDelete()}
+              disabled={busy}
+              className="text-[var(--expense)]"
+            >
+              ลบ
+            </button>
           </div>
-        </div>
+        </Dialog>
       ) : null}
     </div>
   );

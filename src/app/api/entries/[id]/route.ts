@@ -1,19 +1,7 @@
 import { json, requirePerson } from "@/lib/auth";
-import { ledgerKeyFromRequest } from "@/lib/ledgers";
-import {
-  deleteSheetEntry,
-  isSheetConfigured,
-  probeSheet,
-  sheetErrorResponse,
-  updateSheetEntry,
-} from "@/lib/sheets";
+import { requireLedgerKey } from "@/lib/require-ledger";
+import { deleteSheetEntry, sheetErrorResponse, updateSheetEntry } from "@/lib/sheets";
 import { parseEntryId, parseEntryInput } from "@/lib/validate";
-
-async function sheetReady(ledgerKey: string | null) {
-  if (!isSheetConfigured()) return false;
-  const error = await probeSheet(ledgerKey);
-  return !error;
-}
 
 export async function PATCH(
   request: Request,
@@ -22,10 +10,8 @@ export async function PATCH(
   const identity = await requirePerson(request);
   if (identity instanceof Response) return identity;
 
-  const ledgerKey = ledgerKeyFromRequest(request);
-  if (!(await sheetReady(ledgerKey))) {
-    return json({ error: "เพิ่มชีตก่อนจึงจะบันทึกได้" }, 409);
-  }
+  const ledger = await requireLedgerKey(request);
+  if (ledger instanceof Response) return ledger;
 
   const { id: rawId } = await context.params;
   const id = parseEntryId(rawId);
@@ -41,7 +27,7 @@ export async function PATCH(
   if (!parsed.ok) return json({ error: parsed.error }, 400);
 
   try {
-    const entry = await updateSheetEntry(id, parsed.value, ledgerKey);
+    const entry = await updateSheetEntry(id, parsed.value, ledger.key);
     return json({ entry });
   } catch (error) {
     const mapped = sheetErrorResponse(error);
@@ -56,17 +42,15 @@ export async function DELETE(
   const identity = await requirePerson(request);
   if (identity instanceof Response) return identity;
 
-  const ledgerKey = ledgerKeyFromRequest(request);
-  if (!(await sheetReady(ledgerKey))) {
-    return json({ error: "เพิ่มชีตก่อนจึงจะบันทึกได้" }, 409);
-  }
+  const ledger = await requireLedgerKey(request);
+  if (ledger instanceof Response) return ledger;
 
   const { id: rawId } = await context.params;
   const id = parseEntryId(rawId);
   if (!id) return json({ error: "รหัสรายการไม่ถูกต้อง" }, 400);
 
   try {
-    await deleteSheetEntry(id, ledgerKey);
+    await deleteSheetEntry(id, ledger.key);
     return json({ ok: true });
   } catch (error) {
     const mapped = sheetErrorResponse(error);

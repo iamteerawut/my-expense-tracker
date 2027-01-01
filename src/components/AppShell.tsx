@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { useLedger } from "./LedgerProvider";
+import { SheetSwitcher } from "./SheetSwitcher";
 
 const NAV = [
   { href: "/", label: "บันทึก" },
@@ -13,8 +14,7 @@ const NAV = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { status, ledgers, ledger } = useLedger();
-  const current = ledgers.find((item) => item.key === ledger);
+  const { status, refresh } = useLedger();
   const hideCurrentSheet = pathname === "/setup" || pathname.startsWith("/setup/");
 
   return (
@@ -22,16 +22,19 @@ export function AppShell({ children }: { children: ReactNode }) {
       <header className="sticky top-0 z-20 bg-[var(--bg)]/95 px-5 pb-4 pt-[max(1.1rem,env(safe-area-inset-top))] backdrop-blur">
         <div className="flex items-baseline justify-between gap-4">
           <h1 className="text-[1.35rem] font-medium tracking-tight">รายรับรายจ่าย</h1>
-          {hideCurrentSheet || !current ? null : (
-            <Link href="/setup" className="text-sm text-[var(--muted)]">
-              {current.label}
-            </Link>
-          )}
+          {hideCurrentSheet ? null : <SheetSwitcher />}
         </div>
         {status?.sheetError ? (
-          <p className="mt-3 text-sm leading-6 text-[var(--expense)]">
-            {status.sheetError}
-          </p>
+          <div className="mt-3 space-y-2">
+            <p className="text-sm leading-6 text-[var(--expense)]">{status.sheetError}</p>
+            <button
+              type="button"
+              onClick={() => void refresh()}
+              className="text-sm text-[var(--ink)] underline decoration-[var(--line)] underline-offset-4"
+            >
+              ตรวจการเชื่อมต่ออีกครั้ง
+            </button>
+          </div>
         ) : null}
       </header>
 

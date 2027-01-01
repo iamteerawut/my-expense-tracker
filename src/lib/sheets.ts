@@ -1,7 +1,8 @@
 import { JWT } from "google-auth-library";
 import { bangkokNowIso } from "./bangkok";
 import { resolveCatalogLedger } from "./ledger-catalog";
-import type { Entry, EntryInput } from "./types";
+import { matchSheetHeaders } from "./sheet-headers";
+import type { Entry, EntryInput, SkippedRow } from "./types";
 import { SHEET_HEADERS } from "./types";
 import {
   compareEntriesNewestFirst,
@@ -13,17 +14,19 @@ import {
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly";
 const REGISTRY_TITLE = "app-ledgers";
+const CATALOG_TTL_MS = 60_000;
+const RETRY_STATUSES = new Set([429, 500, 502, 503, 504]);
 
 let authClient: JWT | null = null;
 let authEmail = "";
 const titleCache = new Map<string, { title: string; sheetId: number; at: number }>();
-const catalogHostIds = new Set<string>();
+let catalogHostId: string | null = null;
 let storedLedgersCache: {
   at: number;
-  ledgers: { key: string; label: string; sheetId: string }[];
+  ledgers: StoredLedger[];
 } | null = null;
 
-type StoredLedger = { key: string; label: string; sheetId: string };
+export type StoredLedger = { key: string; label: string; sheetId: string; tab: string };
 
 type SheetConfig = {
   sheetId: string;
@@ -34,6 +37,14 @@ type SheetConfig = {
 type SheetRow = {
   rowNumber: number;
   entry: Entry;
+};
+
+type SheetTable = {
+  title: string;
+  sheetNumericId: number;
+  rows: SheetRow[];
+  skipped: SkippedRow[];
+  idColumn: number;
 };
 
 export class SheetError extends Error {
@@ -93,13 +104,17 @@ export function serviceAccountEmail(): string | null {
   }
 }
 
-async function readConfig(ledgerKey?: string | null): Promise<SheetConfig> {
+async function readConfig(ledgerKey?: string | null): Promise<{ config: SheetConfig; tab: string }> {
   const { clientEmail, privateKey } = readCredentials();
-  const ledger = await resolveCatalogLedger(ledgerKey);
-  if (!ledger) {
-    throw new SheetError("รหัส Google Sheet ไม่ถูกต้อง", 500);
+  const requested = ledgerKey?.trim() ?? "";
+  if (!requested) {
+    throw new SheetError("กรุณาเลือกชีต", 400);
   }
-  return { sheetId: ledger.sheetId, clientEmail, privateKey };
+  const ledger = await resolveCatalogLedger(requested);
+  if (!ledger) {
+    throw new SheetError("ชีตนี้ใช้ไม่ได้แล้ว", 404);
+  }
+  return { config: { sheetId: ledger.sheetId, clientEmail, privateKey }, tab: ledger.tab };
 }
 
 function configForSheet(sheetId: string): SheetConfig {
@@ -123,24 +138,45 @@ async function accessToken(config: SheetConfig): Promise<string> {
   return token.token;
 }
 
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function retryDelay(response: Response, attempt: number): number {
+  const retryAfter = response.headers.get("retry-after");
+  const seconds = retryAfter ? Number(retryAfter) : NaN;
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(seconds * 1000, 4000);
+  }
+  return Math.min(400 * 2 ** attempt, 2000);
+}
+
 async function googleFetch(
   config: SheetConfig,
   url: string,
   init: RequestInit = {},
   deniedMessage = "เปิดชีตไม่ได้ ตรวจว่ารหัสชีตถูกต้อง และแชร์ชีตให้บัญชีบริการเป็นผู้แก้ไขแล้ว",
 ): Promise<unknown> {
-  const token = await accessToken(config);
-  const response = await fetch(url, {
-    ...init,
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-      ...(init.headers ?? {}),
-    },
-    cache: "no-store",
-  });
+  let lastError: SheetError | null = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const token = await accessToken(config);
+    const response = await fetch(url, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        ...(init.headers ?? {}),
+      },
+      cache: "no-store",
+    });
 
-  if (!response.ok) {
+    if (response.ok) {
+      if (response.status === 204) return null;
+      const text = await response.text();
+      if (!text) return null;
+      return JSON.parse(text) as unknown;
+    }
+
     const text = await response.text();
     const google = readGoogleError(text);
     if (
@@ -156,13 +192,16 @@ async function googleFetch(
     if (response.status === 403 || response.status === 404) {
       throw new SheetError(deniedMessage, 502);
     }
-    throw new SheetError("เชื่อม Google Sheet ไม่สำเร็จ ลองใหม่อีกครั้ง", 502);
+    lastError = new SheetError(
+      google.message || "เชื่อม Google Sheet ไม่สำเร็จ ลองใหม่อีกครั้ง",
+      502,
+    );
+    if (!RETRY_STATUSES.has(response.status) || attempt === 2) {
+      throw lastError;
+    }
+    await sleep(retryDelay(response, attempt));
   }
-
-  if (response.status === 204) return null;
-  const text = await response.text();
-  if (!text) return null;
-  return JSON.parse(text) as unknown;
+  throw lastError ?? new SheetError("เชื่อม Google Sheet ไม่สำเร็จ ลองใหม่อีกครั้ง", 502);
 }
 
 async function sheetsFetch(
@@ -203,35 +242,60 @@ async function spreadsheetSheets(
     .sort((a, b) => a.index - b.index);
 }
 
-async function firstSheetTitle(config: SheetConfig): Promise<{ title: string; sheetId: number }> {
-  const cached = titleCache.get(config.sheetId);
+export async function listDataTabs(sheetId: string): Promise<string[]> {
+  const sheets = await spreadsheetSheets(configForSheet(sheetId));
+  return sheets.filter((sheet) => sheet.title !== REGISTRY_TITLE).map((sheet) => sheet.title);
+}
+
+async function dataSheetTitle(
+  config: SheetConfig,
+  preferredTab = "",
+): Promise<{ title: string; sheetId: number }> {
+  const cacheKey = `${config.sheetId}:${preferredTab}`;
+  const cached = titleCache.get(cacheKey);
   if (cached && Date.now() - cached.at < 5 * 60 * 1000) {
     return { title: cached.title, sheetId: cached.sheetId };
   }
   const sheets = await spreadsheetSheets(config);
-  const first = sheets.find((sheet) => sheet.title !== REGISTRY_TITLE) ?? sheets[0];
-  if (!first) {
-    throw new SheetError("ไม่พบแผ่นงานใน Google Sheet", 502);
+  const dataSheets = sheets.filter((sheet) => sheet.title !== REGISTRY_TITLE);
+  const selected = preferredTab
+    ? dataSheets.find((sheet) => sheet.title === preferredTab)
+    : (dataSheets[0] ?? sheets[0]);
+  if (!selected) {
+    throw new SheetError(
+      preferredTab ? "ไม่พบแผ่นงานที่เลือกในชีตนี้" : "ไม่พบแผ่นงานใน Google Sheet",
+      502,
+    );
   }
-  titleCache.set(config.sheetId, { title: first.title, sheetId: first.sheetId, at: Date.now() });
-  return { title: first.title, sheetId: first.sheetId };
-}
-
-function headerIndex(headerRow: unknown[]): Record<(typeof SHEET_HEADERS)[number], number> | null {
-  const labels = headerRow.map((cell) => String(cell ?? "").trim().toLowerCase());
-  const index = {} as Record<(typeof SHEET_HEADERS)[number], number>;
-  for (const header of SHEET_HEADERS) {
-    const found = labels.indexOf(header);
-    if (found === -1) return null;
-    index[header] = found;
-  }
-  return index;
+  titleCache.set(cacheKey, { title: selected.title, sheetId: selected.sheetId, at: Date.now() });
+  return { title: selected.title, sheetId: selected.sheetId };
 }
 
 function cell(row: unknown[], index: number): string {
   const value = row[index];
   if (value === undefined || value === null) return "";
   return String(value).trim();
+}
+
+function rowIsEmpty(row: unknown[]): boolean {
+  return row.every((value) => String(value ?? "").trim() === "");
+}
+
+function skipReason(
+  row: unknown[],
+  index: Record<(typeof SHEET_HEADERS)[number], number>,
+): string {
+  const id = parseEntryId(cell(row, index.id));
+  const date = cell(row, index.date);
+  const name = cell(row, index.name);
+  const type = normalizeType(cell(row, index.type));
+  const amount = parseAmountCell(row[index.amount] ?? cell(row, index.amount));
+  if (!id) return "รหัสรายการไม่ถูกต้อง";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return "วันที่ไม่ถูกต้อง";
+  if (!name) return "ไม่มีชื่อรายการ";
+  if (!type) return "ประเภทไม่ถูกต้อง";
+  if (amount === null) return "จำนวนเงินไม่ถูกต้อง";
+  return "ข้อมูลไม่ครบ";
 }
 
 function parseRow(
@@ -260,12 +324,8 @@ function parseRow(
   };
 }
 
-async function readTable(config: SheetConfig): Promise<{
-  title: string;
-  sheetNumericId: number;
-  rows: SheetRow[];
-}> {
-  const sheet = await firstSheetTitle(config);
+async function readTable(config: SheetConfig, tab: string): Promise<SheetTable> {
+  const sheet = await dataSheetTitle(config, tab);
   const range = encodeURIComponent(`${quoteSheetTitle(sheet.title)}!A:G`);
   const data = (await sheetsFetch(config, `/values/${range}`)) as {
     values?: unknown[][];
@@ -273,51 +333,36 @@ async function readTable(config: SheetConfig): Promise<{
   const values = data.values ?? [];
 
   if (values.length === 0) {
-    await writeHeaders(config, sheet.title);
-    return { title: sheet.title, sheetNumericId: sheet.sheetId, rows: [] };
+    return {
+      title: sheet.title,
+      sheetNumericId: sheet.sheetId,
+      rows: [],
+      skipped: [],
+      idColumn: 0,
+    };
   }
 
-  let index = headerIndex(values[0] ?? []);
+  const index = matchSheetHeaders(values[0] ?? []);
   if (!index) {
-    await sheetsFetch(config, ":batchUpdate", {
-      method: "POST",
-      body: JSON.stringify({
-        requests: [
-          {
-            insertDimension: {
-              range: {
-                sheetId: sheet.sheetId,
-                dimension: "ROWS",
-                startIndex: 0,
-                endIndex: 1,
-              },
-              inheritFromBefore: false,
-            },
-          },
-        ],
-      }),
-    });
-    await writeHeaders(config, sheet.title);
-    const refreshed = (await sheetsFetch(config, `/values/${range}`)) as { values?: unknown[][] };
-    const nextValues = refreshed.values ?? [];
-    index = headerIndex(nextValues[0] ?? []);
-    if (!index) {
-      throw new SheetError("หัวตารางในชีตไม่ตรงกับที่แอปใช้", 502);
-    }
-    const repaired: SheetRow[] = [];
-    for (let i = 1; i < nextValues.length; i += 1) {
-      const entry = parseRow(nextValues[i] ?? [], index);
-      if (entry) repaired.push({ rowNumber: i + 1, entry });
-    }
-    return { title: sheet.title, sheetNumericId: sheet.sheetId, rows: repaired };
+    throw new SheetError("หัวตารางในชีตไม่ตรงกับที่แอปใช้", 502);
   }
 
   const rows: SheetRow[] = [];
+  const skipped: SkippedRow[] = [];
   for (let i = 1; i < values.length; i += 1) {
-    const entry = parseRow(values[i] ?? [], index);
+    const row = values[i] ?? [];
+    if (rowIsEmpty(row)) continue;
+    const entry = parseRow(row, index);
     if (entry) rows.push({ rowNumber: i + 1, entry });
+    else skipped.push({ row: i + 1, reason: skipReason(row, index) });
   }
-  return { title: sheet.title, sheetNumericId: sheet.sheetId, rows };
+  return {
+    title: sheet.title,
+    sheetNumericId: sheet.sheetId,
+    rows,
+    skipped,
+    idColumn: index.id,
+  };
 }
 
 async function ensureHeaders(config: SheetConfig, title: string) {
@@ -328,7 +373,7 @@ async function ensureHeaders(config: SheetConfig, title: string) {
     await writeHeaders(config, title);
     return;
   }
-  if (!headerIndex(header)) {
+  if (!matchSheetHeaders(header)) {
     throw new SheetError("หัวตารางในชีตไม่ตรงกับที่แอปใช้", 502);
   }
 }
@@ -353,18 +398,44 @@ function entryValues(entry: Entry): (string | number)[] {
   ];
 }
 
-export async function listSheetEntries(ledgerKey?: string | null): Promise<Entry[]> {
-  const config = await readConfig(ledgerKey);
-  const table = await readTable(config);
-  return table.rows.map((row) => row.entry).sort(compareEntriesNewestFirst);
+async function locateEntry(
+  config: SheetConfig,
+  tab: string,
+  id: string,
+): Promise<{ table: SheetTable; found: SheetRow }> {
+  const table = await readTable(config, tab);
+  const found = table.rows.find((row) => row.entry.id === id);
+  if (!found) throw new SheetError("ไม่พบรายการนี้", 404);
+
+  const column = String.fromCharCode(65 + table.idColumn);
+  const range = encodeURIComponent(`${quoteSheetTitle(table.title)}!${column}${found.rowNumber}`);
+  const data = (await sheetsFetch(config, `/values/${range}`)) as { values?: unknown[][] };
+  const currentId = parseEntryId(String(data.values?.[0]?.[0] ?? "").trim());
+  if (currentId === id) return { table, found };
+
+  const refreshed = await readTable(config, tab);
+  const moved = refreshed.rows.find((row) => row.entry.id === id);
+  if (!moved) throw new SheetError("รายการนี้ถูกย้ายหรือลบไปแล้ว รีเฟรชแล้วลองใหม่", 409);
+  return { table: refreshed, found: moved };
+}
+
+export async function listSheetEntries(
+  ledgerKey?: string | null,
+): Promise<{ entries: Entry[]; skipped: SkippedRow[] }> {
+  const { config, tab } = await readConfig(ledgerKey);
+  const table = await readTable(config, tab);
+  return {
+    entries: table.rows.map((row) => row.entry).sort(compareEntriesNewestFirst),
+    skipped: table.skipped,
+  };
 }
 
 export async function createSheetEntry(
   input: EntryInput,
   ledgerKey?: string | null,
 ): Promise<Entry> {
-  const config = await readConfig(ledgerKey);
-  const sheet = await firstSheetTitle(config);
+  const { config, tab } = await readConfig(ledgerKey);
+  const sheet = await dataSheetTitle(config, tab);
   await ensureHeaders(config, sheet.title);
   const entry: Entry = {
     id: crypto.randomUUID(),
@@ -388,10 +459,8 @@ export async function updateSheetEntry(
   input: EntryInput,
   ledgerKey?: string | null,
 ): Promise<Entry> {
-  const config = await readConfig(ledgerKey);
-  const table = await readTable(config);
-  const found = table.rows.find((row) => row.entry.id === id);
-  if (!found) throw new SheetError("ไม่พบรายการนี้", 404);
+  const { config, tab } = await readConfig(ledgerKey);
+  const { table, found } = await locateEntry(config, tab, id);
   const entry: Entry = {
     ...found.entry,
     ...input,
@@ -409,10 +478,8 @@ export async function updateSheetEntry(
 }
 
 export async function deleteSheetEntry(id: string, ledgerKey?: string | null): Promise<void> {
-  const config = await readConfig(ledgerKey);
-  const table = await readTable(config);
-  const found = table.rows.find((row) => row.entry.id === id);
-  if (!found) throw new SheetError("ไม่พบรายการนี้", 404);
+  const { config, tab } = await readConfig(ledgerKey);
+  const { table, found } = await locateEntry(config, tab, id);
   await sheetsFetch(config, ":batchUpdate", {
     method: "POST",
     body: JSON.stringify({
@@ -435,8 +502,8 @@ export async function deleteSheetEntry(id: string, ledgerKey?: string | null): P
 export async function probeSheet(ledgerKey?: string | null): Promise<string | null> {
   if (!isSheetConfigured()) return null;
   try {
-    const config = await readConfig(ledgerKey);
-    await firstSheetTitle(config);
+    const { config, tab } = await readConfig(ledgerKey);
+    await dataSheetTitle(config, tab);
     return null;
   } catch (error) {
     if (error instanceof SheetError) return error.message;
@@ -481,7 +548,8 @@ function mergeStoredLedgers(groups: StoredLedger[][]): StoredLedger[] {
 }
 
 async function listDriveSpreadsheets(config: SheetConfig): Promise<string[]> {
-  const ids = new Set(catalogHostIds);
+  const ids = new Set<string>();
+  if (catalogHostId) ids.add(catalogHostId);
   let pageToken = "";
   do {
     const params = new URLSearchParams({
@@ -505,92 +573,244 @@ async function listDriveSpreadsheets(config: SheetConfig): Promise<string[]> {
   return [...ids];
 }
 
-async function readCatalog(config: SheetConfig): Promise<StoredLedger[] | null> {
-  const sheets = await spreadsheetSheets(config);
-  if (!sheets.some((sheet) => sheet.title === REGISTRY_TITLE)) return null;
-  const range = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A:C`);
-  const data = (await sheetsFetch(config, `/values/${range}`)) as { values?: unknown[][] };
-  const rows = data.values ?? [];
+function parseCatalogRows(rows: unknown[][]): StoredLedger[] {
   const ledgers: StoredLedger[] = [];
   for (const row of rows.slice(1)) {
     const key = String(row[0] ?? "").trim();
     const label = String(row[1] ?? "").trim();
     const sheetId = String(row[2] ?? "").trim();
-    if (key && label && sheetId) ledgers.push({ key, label, sheetId });
+    const tab = String(row[3] ?? "").trim();
+    if (key && label && sheetId) ledgers.push({ key, label, sheetId, tab });
   }
   return ledgers;
 }
 
-async function writeCatalog(config: SheetConfig, ledgers: StoredLedger[]): Promise<void> {
+async function readCatalog(config: SheetConfig): Promise<StoredLedger[] | null> {
   const sheets = await spreadsheetSheets(config);
-  if (!sheets.some((sheet) => sheet.title === REGISTRY_TITLE)) {
-    await sheetsFetch(config, ":batchUpdate", {
-      method: "POST",
-      body: JSON.stringify({
-        requests: [{ addSheet: { properties: { title: REGISTRY_TITLE, hidden: true } } }],
-      }),
-    });
-  }
-  const clearRange = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A:C`);
-  await sheetsFetch(config, `/values/${clearRange}:clear`, {
+  if (!sheets.some((sheet) => sheet.title === REGISTRY_TITLE)) return null;
+  const range = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A:D`);
+  const data = (await sheetsFetch(config, `/values/${range}`)) as { values?: unknown[][] };
+  return parseCatalogRows(data.values ?? []);
+}
+
+async function ensureRegistryTab(config: SheetConfig): Promise<void> {
+  const sheets = await spreadsheetSheets(config);
+  if (sheets.some((sheet) => sheet.title === REGISTRY_TITLE)) return;
+  await sheetsFetch(config, ":batchUpdate", {
     method: "POST",
-    body: JSON.stringify({}),
+    body: JSON.stringify({
+      requests: [{ addSheet: { properties: { title: REGISTRY_TITLE, hidden: true } } }],
+    }),
   });
-  const values = [["key", "label", "sheetId"], ...ledgers.map((ledger) => [ledger.key, ledger.label, ledger.sheetId])];
-  const writeRange = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A1:C${values.length}`);
+}
+
+async function writeCatalog(config: SheetConfig, ledgers: StoredLedger[]): Promise<void> {
+  await ensureRegistryTab(config);
+  const previous = (await sheetsFetch(
+    config,
+    `/values/${encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A:D`)}`,
+  )) as { values?: unknown[][] };
+  const previousCount = previous.values?.length ?? 0;
+  const values = [
+    ["key", "label", "sheetId", "tab"],
+    ...ledgers.map((ledger) => [ledger.key, ledger.label, ledger.sheetId, ledger.tab]),
+  ];
+  const writeRange = encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A1:D${values.length}`);
   await sheetsFetch(config, `/values/${writeRange}?valueInputOption=RAW`, {
     method: "PUT",
     body: JSON.stringify({ values }),
   });
+  if (previousCount > values.length) {
+    const extraRange = encodeURIComponent(
+      `${quoteSheetTitle(REGISTRY_TITLE)}!A${values.length + 1}:D${previousCount}`,
+    );
+    await sheetsFetch(config, `/values/${extraRange}:clear`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
 }
 
-export async function readStoredLedgers(): Promise<StoredLedger[]> {
-  if (!isSheetConfigured()) return [];
-  if (storedLedgersCache && Date.now() - storedLedgersCache.at < 15_000) {
-    return storedLedgersCache.ledgers;
+async function deleteRegistryTab(config: SheetConfig): Promise<void> {
+  const sheets = await spreadsheetSheets(config);
+  const registry = sheets.find((sheet) => sheet.title === REGISTRY_TITLE);
+  if (!registry) return;
+  if (sheets.length <= 1) {
+    await sheetsFetch(config, `/values/${encodeURIComponent(`${quoteSheetTitle(REGISTRY_TITLE)}!A:D`)}:clear`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    return;
   }
+  await sheetsFetch(config, ":batchUpdate", {
+    method: "POST",
+    body: JSON.stringify({
+      requests: [{ deleteSheet: { sheetId: registry.sheetId } }],
+    }),
+  });
+}
 
+function rememberCatalog(hostId: string, ledgers: StoredLedger[]) {
+  catalogHostId = hostId;
+  storedLedgersCache = { at: Date.now(), ledgers };
+}
+
+export function invalidateStoredLedgers() {
+  storedLedgersCache = null;
+}
+
+async function consolidateCatalog(
+  hosts: { sheetId: string; ledgers: StoredLedger[] }[],
+): Promise<StoredLedger[]> {
+  const ledgers = mergeStoredLedgers(hosts.map((host) => host.ledgers));
+  const preferred =
+    hosts.find((host) => host.ledgers.length > 0)?.sheetId ?? hosts[0]?.sheetId ?? null;
+  if (!preferred) return ledgers;
+  await writeCatalog(configForSheet(preferred), ledgers);
+  for (const host of hosts) {
+    if (host.sheetId === preferred) continue;
+    try {
+      await deleteRegistryTab(configForSheet(host.sheetId));
+    } catch {
+      // Keep the catalog on the chosen host even if an older copy cannot be removed yet.
+    }
+  }
+  rememberCatalog(preferred, ledgers);
+  return ledgers;
+}
+
+async function scanCatalog(): Promise<StoredLedger[]> {
   const credentials = readCredentials();
   const probe = { sheetId: "registry", ...credentials };
   const spreadsheetIds = await listDriveSpreadsheets(probe);
-  const groups: StoredLedger[][] = [];
+  const hosts: { sheetId: string; ledgers: StoredLedger[] }[] = [];
   for (const sheetId of spreadsheetIds) {
     try {
       const rows = await readCatalog({ sheetId, ...credentials });
       if (!rows) continue;
-      catalogHostIds.add(sheetId);
-      groups.push(rows);
+      hosts.push({ sheetId, ledgers: rows });
     } catch {
       // Skip spreadsheets the service account can list but cannot read.
     }
   }
-  const ledgers = mergeStoredLedgers(groups);
-  storedLedgersCache = { at: Date.now(), ledgers };
-  return ledgers;
+  if (hosts.length === 0) {
+    catalogHostId = null;
+    storedLedgersCache = { at: Date.now(), ledgers: [] };
+    return [];
+  }
+  if (hosts.length === 1) {
+    rememberCatalog(hosts[0].sheetId, hosts[0].ledgers);
+    return hosts[0].ledgers;
+  }
+  return consolidateCatalog(hosts);
 }
 
-export async function prepareExternalSheet(sheetId: string): Promise<void> {
+export async function readStoredLedgers(): Promise<StoredLedger[]> {
+  if (!isSheetConfigured()) return [];
+  if (storedLedgersCache && Date.now() - storedLedgersCache.at < CATALOG_TTL_MS) {
+    return storedLedgersCache.ledgers;
+  }
+
+  if (catalogHostId) {
+    try {
+      const rows = await readCatalog(configForSheet(catalogHostId));
+      if (rows) {
+        rememberCatalog(catalogHostId, rows);
+        return rows;
+      }
+    } catch {
+      catalogHostId = null;
+    }
+  }
+
+  return scanCatalog();
+}
+
+export async function prepareExternalSheet(sheetId: string, tab = ""): Promise<string> {
   const config = configForSheet(sheetId);
-  const sheet = await firstSheetTitle(config);
-  await ensureHeaders(config, sheet.title);
+  const tabs = (await spreadsheetSheets(config))
+    .filter((sheet) => sheet.title !== REGISTRY_TITLE)
+    .map((sheet) => sheet.title);
+  if (tabs.length === 0) {
+    throw new SheetError("ไม่พบแผ่นงานใน Google Sheet", 502);
+  }
+  if (tabs.length > 1 && !tab) {
+    throw new SheetError("เลือกแผ่นงานที่จะใช้บันทึก", 400);
+  }
+  const selected = tab || tabs[0] || "";
+  if (!tabs.includes(selected)) {
+    throw new SheetError("ไม่พบแผ่นงานที่เลือกในชีตนี้", 400);
+  }
+  titleCache.delete(`${sheetId}:`);
+  titleCache.delete(`${sheetId}:${selected}`);
+  await ensureHeaders(config, selected);
+  return selected;
+}
+
+async function persistCatalog(next: StoredLedger[], preferredHost?: string): Promise<void> {
+  const hostId = preferredHost || catalogHostId || next[0]?.sheetId || null;
+  if (!hostId) {
+    storedLedgersCache = { at: Date.now(), ledgers: [] };
+    return;
+  }
+  await writeCatalog(configForSheet(hostId), next);
+  rememberCatalog(hostId, next);
 }
 
 export async function appendStoredLedger(ledger: StoredLedger): Promise<void> {
   const existing = await readStoredLedgers();
   const next = mergeStoredLedgers([existing, [ledger]]);
-  catalogHostIds.add(ledger.sheetId);
   storedLedgersCache = null;
+  const hostId = catalogHostId || ledger.sheetId;
+  await persistCatalog(next, hostId);
+}
 
-  await writeCatalog(configForSheet(ledger.sheetId), next);
+export async function renameStoredLedger(key: string, label: string): Promise<StoredLedger> {
+  const existing = await readStoredLedgers();
+  const current = existing.find((ledger) => ledger.key === key);
+  if (!current) throw new SheetError("ชีตนี้ใช้ไม่ได้แล้ว", 404);
+  const next = existing.map((ledger) => (ledger.key === key ? { ...ledger, label } : ledger));
+  storedLedgersCache = null;
+  await persistCatalog(next);
+  return { ...current, label };
+}
 
-  for (const hostId of catalogHostIds) {
-    if (hostId === ledger.sheetId) continue;
-    try {
-      await writeCatalog(configForSheet(hostId), next);
-    } catch {
-      // Keep the catalog on the sheet just added even if an older host is unavailable.
+export async function updateStoredLedgerTab(key: string, tab: string): Promise<StoredLedger> {
+  const existing = await readStoredLedgers();
+  const current = existing.find((ledger) => ledger.key === key);
+  if (!current) throw new SheetError("ชีตนี้ใช้ไม่ได้แล้ว", 404);
+  const selected = await prepareExternalSheet(current.sheetId, tab);
+  const next = existing.map((ledger) =>
+    ledger.key === key ? { ...ledger, tab: selected } : ledger,
+  );
+  storedLedgersCache = null;
+  await persistCatalog(next);
+  return { ...current, tab: selected };
+}
+
+export async function unlinkStoredLedger(key: string): Promise<void> {
+  const existing = await readStoredLedgers();
+  const current = existing.find((ledger) => ledger.key === key);
+  if (!current) throw new SheetError("ชีตนี้ใช้ไม่ได้แล้ว", 404);
+  const next = existing.filter((ledger) => ledger.key !== key);
+  storedLedgersCache = null;
+  const hostStillListed = next.some((ledger) => ledger.sheetId === catalogHostId);
+  if (next.length === 0) {
+    if (catalogHostId) {
+      await persistCatalog([], catalogHostId);
     }
+    return;
   }
-
-  storedLedgersCache = { at: Date.now(), ledgers: next };
+  if (catalogHostId && !hostStillListed && current.sheetId === catalogHostId) {
+    const nextHost = next[0]?.sheetId;
+    if (!nextHost) return;
+    await persistCatalog(next, nextHost);
+    try {
+      await deleteRegistryTab(configForSheet(current.sheetId));
+    } catch {
+      // The remaining host already has the catalog.
+    }
+    return;
+  }
+  await persistCatalog(next);
 }

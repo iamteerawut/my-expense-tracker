@@ -13,22 +13,34 @@ export async function GET(request: Request) {
   if (identity instanceof Response) return identity;
 
   const configured = isSheetConfigured();
-  let ledgers: { key: string; label: string }[] = [];
+  let ledgers: { key: string; label: string; tab: string }[] = [];
   let sheetError: string | null = null;
   if (configured) {
     try {
-      ledgers = (await catalogLedgers()).map(({ key, label }) => ({ key, label }));
+      ledgers = (await catalogLedgers()).map(({ key, label, tab }) => ({ key, label, tab }));
     } catch (error) {
       sheetError = error instanceof Error ? error.message : "เชื่อม Google Sheet ไม่สำเร็จ";
       ledgers = [];
     }
   }
-  const requested = ledgerKeyFromRequest(request);
-  const selected = configured
-    ? ((await resolveCatalogLedger(requested).catch(() => null))?.key ?? ledgers[0]?.key ?? "")
-    : "";
 
-  if (configured && !sheetError && ledgers.length > 0) {
+  const requested = ledgerKeyFromRequest(request)?.trim().toLowerCase() ?? "";
+  let selected = "";
+  if (configured && !sheetError) {
+    if (requested) {
+      const match = await resolveCatalogLedger(requested).catch(() => null);
+      if (match) {
+        selected = match.key;
+      } else if (ledgers.length > 0) {
+        sheetError = "ชีตนี้ใช้ไม่ได้แล้ว";
+        selected = requested;
+      }
+    } else {
+      selected = ledgers[0]?.key ?? "";
+    }
+  }
+
+  if (configured && !sheetError && selected) {
     sheetError = await probeSheet(selected);
   }
 

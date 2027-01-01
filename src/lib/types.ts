@@ -21,6 +21,12 @@ export type EntryInput = {
 export type PublicLedger = {
   key: string;
   label: string;
+  tab: string;
+};
+
+export type SkippedRow = {
+  row: number;
+  reason: string;
 };
 
 export type StatusResponse = {
